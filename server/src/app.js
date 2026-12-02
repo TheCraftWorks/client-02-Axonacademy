@@ -142,12 +142,35 @@ app.use(
   })
 );
 
-// Rate Limit
+// Rate Limit — key authenticated requests by user token/session so 200+ students
+// sharing a single college/campus Wi-Fi NAT IP do not trigger shared-IP HTTP 429 throttling.
+const jwt = require('jsonwebtoken');
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 1000,
+  max: 3000,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => {
+    try {
+      const authHeader = req.headers.authorization;
+      const rawToken =
+        (authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null) ||
+        req.cookies?.accessToken ||
+        null;
+      if (rawToken) {
+        const decoded = jwt.decode(rawToken);
+        if (decoded && decoded.id) {
+          return `user:${decoded.id}`;
+        }
+      }
+      if (req.cookies?.session) {
+        return `sess:${String(req.cookies.session).slice(0, 24)}`;
+      }
+    } catch (_) {
+      // Fallback to client IP below
+    }
+    return req.ip || 'unknown';
+  },
   skip: (req) => {
     const url = req.originalUrl || req.url || '';
     return url.includes('/auth/login') || url.includes('/auth/register');

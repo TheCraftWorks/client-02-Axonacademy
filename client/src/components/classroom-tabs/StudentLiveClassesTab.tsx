@@ -1,11 +1,24 @@
-import React from "react";
-import { Video, Radio, Calendar, Clock } from "lucide-react";
+import React, { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { Video, Radio, Calendar, Clock, Copy, Check } from "lucide-react";
 import { useClassroomStore } from "@/lib/classroomStore";
 import { TabSkeletonLoader, fmtDate } from "./shared";
+import { toast } from "sonner";
 
 function LiveClassesTab({ classroomId, isFetching }: { classroomId: string; isFetching?: boolean }) {
   const { classrooms } = useClassroomStore();
   const cls = classrooms.find((c: any) => c.id === classroomId || c._id === classroomId);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopyLink = (m: any) => {
+    const code = m.roomId || m.id;
+    const url = `${typeof window !== "undefined" ? window.location.origin : ""}/live/${code}`;
+    navigator.clipboard?.writeText(url).then(() => {
+      setCopiedId(String(code));
+      toast.success("Joining link copied!");
+      setTimeout(() => setCopiedId(null), 2000);
+    }).catch(() => {});
+  };
 
   const meetings = cls?.meetings || [];
   const upcoming = meetings
@@ -52,21 +65,43 @@ function LiveClassesTab({ classroomId, isFetching }: { classroomId: string; isFe
                       <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {m.duration} min</span>
                     </div>
                   </div>
-                  {m.status === "live" ? (
-                    <a
-                      href={`/live/${m.roomId || m.id}`}
-                      className="rounded-full bg-red-500 text-white px-5 py-2.5 text-sm font-bold flex items-center gap-2 shrink-0"
-                    >
-                      <Radio className="h-4 w-4" /> Join Now
-                    </a>
-                  ) : (
-                    <a
-                      href={`/live/${m.roomId || m.id}`}
-                      className="rounded-full bg-plum-dark text-cream px-5 py-2.5 text-sm font-bold flex items-center gap-2 shrink-0 hover:bg-plum transition-colors"
-                    >
-                      Join Class
-                    </a>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                    {(m.roomId || m.id) && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyLink(m)}
+                        title="Copy joining link"
+                        className="rounded-full border border-border bg-white px-3 py-2 text-xs font-semibold text-ink hover:border-slate-300 flex items-center gap-1.5"
+                      >
+                        {copiedId === String(m.roomId || m.id) ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5 text-muted-foreground" /> Copy Link
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {m.status === "live" ? (
+                      <Link
+                        to="/live/$roomId"
+                        params={{ roomId: String(m.roomId || m.id) }}
+                        className="rounded-full bg-red-500 text-white px-5 py-2.5 text-sm font-bold flex items-center gap-2 shrink-0 hover:bg-red-600 transition-colors"
+                      >
+                        <Radio className="h-4 w-4" /> Join Now
+                      </Link>
+                    ) : (
+                      <Link
+                        to="/live/$roomId"
+                        params={{ roomId: String(m.roomId || m.id) }}
+                        className="rounded-full bg-plum-dark text-cream px-5 py-2.5 text-sm font-bold flex items-center gap-2 shrink-0 hover:bg-plum transition-colors"
+                      >
+                        Join Class
+                      </Link>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

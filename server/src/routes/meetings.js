@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const crypto = require('crypto');
 const mongoose = require('mongoose');
 
 const User = require('../models/User');
@@ -10,11 +9,25 @@ const Notification = require('../models/Notification');
 const Attendance = require('../models/Attendance');
 const { protect, restrictTo, verifyClassroomAccess } = require('../middleware/auth');
 const { sendFCMNotification } = require('../config/firebase');
-const emailService = require('../services/emailService');
+const {
+  findMeetingByRoomOrId,
+  buildMeetingPath,
+  buildFullJoinUrl,
+  generateUniqueRoomId,
+  ensureMeetingRoomLink,
+  checkMeetingAccess,
+} = require('../utils/meetingAccess');
 
-const findMeetingByRoomOrId = (roomOrId) => {
-  const isObjId = mongoose.Types.ObjectId.isValid(roomOrId);
-  return isObjId ? { $or: [{ roomId: roomOrId }, { _id: roomOrId }] } : { roomId: roomOrId };
+const attachLinkFields = (meetingObj) => {
+  if (!meetingObj) return meetingObj;
+  const roomId = meetingObj.roomId;
+  const meetingLink = meetingObj.meetingLink || buildMeetingPath(roomId);
+  return {
+    ...meetingObj,
+    meetingLink,
+    webexLink: meetingObj.webexLink || meetingLink,
+    joinUrl: buildFullJoinUrl(roomId),
+  };
 };
 
 // Socket notification helper
@@ -26,7 +39,8 @@ const notifyMeetingCreated = async (meeting) => {
       _id: meeting._id,
       title: meeting.title,
       scheduledAt: meeting.scheduledAt,
-      roomId: meeting.roomId
+      roomId: meeting.roomId,
+      meetingLink: meeting.meetingLink || buildMeetingPath(meeting.roomId),
     });
   } catch (err) {
     console.error(err);
@@ -51,46 +65,127 @@ const resolveClassroom = async (classroomIdentifier) => {
   return classroom;
 };
 
-const verifyMeetingAccess = async (meeting, user) => {
-  const classroomId = meeting.classroom && meeting.classroom._id ? meeting.classroom._id : meeting.classroom;
-  const classroom = await Classroom.findById(classroomId);
-  if (!classroom) {
-    return { classroom: null, isAdmin: false, isFaculty: false, isEnrolled: false, allowed: false };
-  }
-  const allowed = verifyClassroomAccess(classroom, user, false);
-  const isAdmin = ['admin', 'superadmin'].includes(user.role);
-  const isFaculty = user.role === 'faculty';
-  const isEnrolled = classroom.students.some(s => s.student.toString() === user._id.toString() && s.status === 'active');
-
-  return { classroom, isAdmin, isFaculty, isEnrolled, allowed };
+const verifyMeetingAccess = async (meeting, user, classroomDoc = null) => {
+  return checkMeetingAccess(meeting, user, { classroomDoc });
 };
 
-const upsertMeetingAttendance = async (meeting, userId, markedBy = 'auto') => {
-  const attendee = meeting.attendees.find(a => a.student.toString() === userId.toString() && !a.leftAt)
-    || meeting.attendees.filter(a => a.student.toString() === userId.toString()).at(-1);
+const upsertSingleAttendance = async (meeting, userId, joinedAt, leftAt = null, markedBy = 'auto') => {
+  if (!userId || !joinedAt) return null;
+  const endRef = leftAt ? new Date(leftAt) : new Date();
+  const duration = Math.max(0, Math.round((endRef.getTime() - new Date(joinedAt).getTime()) / 60000));
+  const scheduledDate = meeting.scheduledAt || joinedAt || new Date();
 
-  if (!attendee) return null;
-
-  const leftAt = attendee.leftAt || new Date();
-  const duration = Math.max(0, Math.round((leftAt - attendee.joinedAt) / 60000));
-  attendee.duration = duration;
-
-  const scheduledDate = meeting.scheduledAt || attendee.joinedAt || new Date();
   return Attendance.findOneAndUpdate(
     { meeting: meeting._id, student: userId },
     {
       $set: {
-        classroom: meeting.classroom,
+        classroom: meeting.classroom?._id || meeting.classroom,
         date: scheduledDate,
         status: duration >= 1 ? 'present' : 'late',
         markedBy,
-        joinedAt: attendee.joinedAt,
-        leftAt: attendee.leftAt || null,
-        duration
+        joinedAt,
+        leftAt: leftAt || null,
+        duration,
       }
     },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
+};
+
+// Atomic attendee registration (VersionError-safe under 200+ concurrent joins)
+const recordJoinAttendance = async (meeting, userId) => {
+  const now = new Date();
+  let updated = await LiveMeeting.findOneAndUpdate(
+    {
+      _id: meeting._id,
+      attendees: {
+        $not: {
+          $elemMatch: {
+            student: userId,
+            leftAt: null,
+          }
+        }
+      }
+    },
+    {
+      $push: {
+        attendees: {
+          student: userId,
+          joinedAt: now,
+          leftAt: null,
+          duration: 0,
+        }
+      }
+    },
+    { new: true }
+  ).select('classroom scheduledAt attendees');
+
+  const source = updated || meeting;
+  const openEntry = (source.attendees || []).find(
+    (a) => a.student && String(a.student._id || a.student) === String(userId) && !a.leftAt
+  );
+  const joinedAt = openEntry?.joinedAt || now;
+  const attendance = await upsertSingleAttendance(meeting, userId, joinedAt, null);
+  return { joinedAt, attendance };
+};
+
+// Bulk finalize attendance on meeting end (fast for 200+ attendees)
+const finalizeAllMeetingAttendance = async (meeting, endedAt = new Date()) => {
+  const rawAttendees = Array.isArray(meeting.attendees) ? meeting.attendees : [];
+  const updatedAttendees = rawAttendees.map((att) => {
+    const plain = typeof att.toObject === 'function' ? att.toObject() : { ...att };
+    const leftAt = plain.leftAt || endedAt;
+    const joinedAt = plain.joinedAt || endedAt;
+    const duration = plain.leftAt && typeof plain.duration === 'number'
+      ? plain.duration
+      : Math.max(0, Math.round((new Date(leftAt).getTime() - new Date(joinedAt).getTime()) / 60000));
+    return {
+      ...plain,
+      joinedAt,
+      leftAt,
+      duration,
+    };
+  });
+
+  await LiveMeeting.updateOne(
+    { _id: meeting._id },
+    {
+      $set: {
+        status: 'ended',
+        endedAt,
+        attendees: updatedAttendees,
+      }
+    }
+  );
+
+  const ops = updatedAttendees
+    .filter((a) => a.student)
+    .map((a) => {
+      const studentId = a.student._id || a.student;
+      const scheduledDate = meeting.scheduledAt || a.joinedAt || endedAt;
+      return {
+        updateOne: {
+          filter: { meeting: meeting._id, student: studentId },
+          update: {
+            $set: {
+              classroom: meeting.classroom?._id || meeting.classroom,
+              date: scheduledDate,
+              status: a.duration >= 1 ? 'present' : 'late',
+              markedBy: 'auto',
+              joinedAt: a.joinedAt,
+              leftAt: a.leftAt,
+              duration: a.duration,
+            }
+          },
+          upsert: true,
+        }
+      };
+    });
+
+  if (ops.length > 0) {
+    await Attendance.bulkWrite(ops, { ordered: false });
+  }
+  return updatedAttendees;
 };
 
 // GET /classroom/:classroomId → Get all meetings for a classroom (accessible to enrolled students/admins)
@@ -107,12 +202,12 @@ router.get('/classroom/:classroomId', protect, async (req, res, next) => {
     }
 
     const meetings = await LiveMeeting.find({ classroom: classroom._id })
-      .select('-waitingRoom')
+      .select('-waitingRoom -attendees')
       .populate('createdBy', 'fullName')
       .sort({ scheduledAt: 1 })
       .lean();
 
-    res.json({ success: true, meetings });
+    res.json({ success: true, meetings: meetings.map(attachLinkFields) });
   } catch (error) {
     next(error);
   }
@@ -144,7 +239,7 @@ router.get('/my', protect, async (req, res, next) => {
       .sort({ scheduledAt: 1 })
       .lean();
 
-    res.json({ success: true, meetings });
+    res.json({ success: true, meetings: meetings.map(attachLinkFields) });
   } catch (error) {
     next(error);
   }
@@ -154,7 +249,7 @@ router.get('/my', protect, async (req, res, next) => {
 router.get('/room/:roomId', protect, async (req, res, next) => {
   try {
     const meeting = await LiveMeeting.findOne(findMeetingByRoomOrId(req.params.roomId))
-      .populate('classroom', 'name code students')
+      .populate('classroom', 'name code students instructors createdBy')
       .populate('createdBy', 'fullName email')
       .populate('attendees.student', 'fullName email avatar');
 
@@ -162,25 +257,21 @@ router.get('/room/:roomId', protect, async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Meeting not found' });
     }
 
-    if (!meeting.roomId) {
-      const r = () => Math.floor(100 + Math.random() * 900);
-      meeting.roomId = `${r()}-${r()}-${r()}`;
-      meeting.meetingLink = `/live/${meeting.roomId}`;
-      meeting.webexMeetingId = meeting.roomId;
-      meeting.webexLink = `/live/${meeting.roomId}`;
-      await meeting.save();
-    }
+    await ensureMeetingRoomLink(meeting);
 
-    const classroom = meeting.classroom;
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    const isEnrolled = classroom ? classroom.students.some(s => s.student.toString() === req.user._id.toString() && s.status === 'active') : false;
-
-    if (!isAdmin && !isEnrolled) {
+    const access = await verifyMeetingAccess(meeting, req.user, meeting.classroom);
+    if (!access.allowed) {
       console.warn(`[Meeting Access Denied] User: ${req.user._id} (${req.user.role}) for Room: ${req.params.roomId}`);
       return res.status(403).json({ success: false, message: 'You are not authorized to view this meeting room. Please ensure you are enrolled in the classroom.' });
     }
 
-    res.json({ success: true, meeting });
+    const meetingObj = attachLinkFields(meeting.toObject());
+    meetingObj.attendeeCount = Array.isArray(meetingObj.attendees) ? meetingObj.attendees.length : 0;
+    if (!access.isHost) {
+      delete meetingObj.attendees;
+    }
+
+    res.json({ success: true, meeting: meetingObj, isHost: access.isHost });
   } catch (error) {
     next(error);
   }
@@ -190,45 +281,37 @@ router.get('/room/:roomId', protect, async (req, res, next) => {
 router.post('/room/:roomId/join', protect, async (req, res, next) => {
   try {
     const meeting = await LiveMeeting.findOne(findMeetingByRoomOrId(req.params.roomId))
-      .populate('classroom', 'students');
+      .populate('classroom', 'name code students instructors createdBy');
     if (!meeting) {
       return res.status(404).json({ success: false, message: 'Meeting not found' });
     }
 
-    if (!meeting.roomId) {
-      const r = () => Math.floor(100 + Math.random() * 900);
-      meeting.roomId = `${r()}-${r()}-${r()}`;
-      meeting.meetingLink = `/live/${meeting.roomId}`;
-      meeting.webexMeetingId = meeting.roomId;
-      meeting.webexLink = `/live/${meeting.roomId}`;
-      await meeting.save();
+    if (meeting.status === 'cancelled' || meeting.status === 'ended') {
+      return res.status(410).json({
+        success: false,
+        message: meeting.status === 'cancelled' ? 'This live class has been cancelled.' : 'This live class has already ended.'
+      });
     }
 
-    const classroom = meeting.classroom;
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    const isEnrolled = classroom ? classroom.students.some(s => s.student.toString() === req.user._id.toString() && s.status === 'active') : false;
+    await ensureMeetingRoomLink(meeting);
 
-    if (!isAdmin && !isEnrolled) {
+    const access = await verifyMeetingAccess(meeting, req.user, meeting.classroom);
+    if (!access.allowed) {
       return res.status(403).json({ success: false, message: 'You are not authorized to join this meeting room. Please ensure you are enrolled in the classroom.' });
     }
 
-    const alreadyAttended = meeting.attendees.find(a => a.student.toString() === req.user._id.toString() && !a.leftAt);
-    if (!alreadyAttended) {
-      meeting.attendees.push({
-        student: req.user._id,
-        joinedAt: new Date()
-      });
-    }
-    await meeting.save();
-    await upsertMeetingAttendance(meeting, req.user._id);
+    await recordJoinAttendance(meeting, req.user._id);
 
     res.json({
       success: true,
       message: 'Successfully joined meeting lobby',
+      isHost: access.isHost,
       meeting: {
         _id: meeting._id,
         title: meeting.title,
         roomId: meeting.roomId,
+        meetingLink: meeting.meetingLink || buildMeetingPath(meeting.roomId),
+        joinUrl: buildFullJoinUrl(meeting.roomId),
         webexLink: meeting.webexLink,
         webexPassword: meeting.webexPassword,
         status: meeting.status
@@ -239,10 +322,11 @@ router.post('/room/:roomId/join', protect, async (req, res, next) => {
   }
 });
 
-// POST /room/:roomId/heartbeat → keep live-class attendance duration fresh
+// POST /room/:roomId/heartbeat → keep live-class attendance duration fresh (VersionError-safe)
 router.post('/room/:roomId/heartbeat', protect, async (req, res, next) => {
   try {
-    const meeting = await LiveMeeting.findOne(findMeetingByRoomOrId(req.params.roomId));
+    const meeting = await LiveMeeting.findOne(findMeetingByRoomOrId(req.params.roomId))
+      .select('classroom roomId scheduledAt attendees status createdBy');
     if (!meeting) {
       return res.status(404).json({ success: false, message: 'Meeting not found' });
     }
@@ -252,23 +336,26 @@ router.post('/room/:roomId/heartbeat', protect, async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'You are not authorized to update this meeting attendance' });
     }
 
-    let attendee = meeting.attendees.find(a => a.student.toString() === req.user._id.toString() && !a.leftAt);
+    let attendee = meeting.attendees.find((a) => a.student && a.student.toString() === req.user._id.toString() && !a.leftAt);
     if (!attendee) {
-      meeting.attendees.push({ student: req.user._id, joinedAt: new Date() });
-      attendee = meeting.attendees[meeting.attendees.length - 1];
+      const joined = await recordJoinAttendance(meeting, req.user._id);
+      return res.json({ success: true, duration: 0, attendance: joined.attendance });
     }
 
-    const newDuration = Math.max(0, Math.round((Date.now() - attendee.joinedAt.getTime()) / 60000));
+    const newDuration = Math.max(0, Math.round((Date.now() - new Date(attendee.joinedAt).getTime()) / 60000));
     const durationChanged = attendee.duration !== newDuration;
-    attendee.duration = newDuration;
 
     if (durationChanged) {
-      await meeting.save();
-      const attendance = await upsertMeetingAttendance(meeting, req.user._id);
-      return res.json({ success: true, duration: attendee.duration, attendance });
+      await LiveMeeting.updateOne(
+        { _id: meeting._id },
+        { $set: { 'attendees.$[elem].duration': newDuration } },
+        { arrayFilters: [{ 'elem.student': req.user._id, 'elem.leftAt': null }] }
+      );
+      const attendance = await upsertSingleAttendance(meeting, req.user._id, attendee.joinedAt, null);
+      return res.json({ success: true, duration: newDuration, attendance });
     }
 
-    res.json({ success: true, duration: attendee.duration });
+    res.json({ success: true, duration: attendee.duration || 0 });
   } catch (error) {
     next(error);
   }
@@ -277,7 +364,8 @@ router.post('/room/:roomId/heartbeat', protect, async (req, res, next) => {
 // POST /room/:roomId/leave → finalize live-class attendance duration by roomId
 router.post('/room/:roomId/leave', protect, async (req, res, next) => {
   try {
-    const meeting = await LiveMeeting.findOne(findMeetingByRoomOrId(req.params.roomId));
+    const meeting = await LiveMeeting.findOne(findMeetingByRoomOrId(req.params.roomId))
+      .select('classroom roomId scheduledAt attendees createdBy');
     if (!meeting) {
       return res.status(404).json({ success: false, message: 'Meeting not found' });
     }
@@ -287,12 +375,16 @@ router.post('/room/:roomId/leave', protect, async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'You are not authorized to update this meeting attendance' });
     }
 
-    const attendee = meeting.attendees.find(a => a.student.toString() === req.user._id.toString() && !a.leftAt);
+    const attendee = meeting.attendees.find((a) => a.student && a.student.toString() === req.user._id.toString() && !a.leftAt);
     if (attendee) {
-      attendee.leftAt = new Date();
-      attendee.duration = Math.max(0, Math.round((attendee.leftAt - attendee.joinedAt) / 60000));
-      await meeting.save();
-      await upsertMeetingAttendance(meeting, req.user._id);
+      const leftAt = new Date();
+      const duration = Math.max(0, Math.round((leftAt.getTime() - new Date(attendee.joinedAt).getTime()) / 60000));
+      await LiveMeeting.updateOne(
+        { _id: meeting._id },
+        { $set: { 'attendees.$[elem].leftAt': leftAt, 'attendees.$[elem].duration': duration } },
+        { arrayFilters: [{ 'elem.student': req.user._id, 'elem.leftAt': null }] }
+      );
+      await upsertSingleAttendance(meeting, req.user._id, attendee.joinedAt, leftAt);
     }
 
     res.json({ success: true, message: 'Successfully left meeting room' });
@@ -315,12 +407,12 @@ router.get('/today', protect, restrictTo('admin', 'superadmin'), async (req, res
       scheduledAt: { $gte: startOfDay, $lte: endOfDay },
       status: { $ne: 'cancelled' }
     })
-      .select('-waitingRoom')
+      .select('-waitingRoom -attendees')
       .populate('classroom', 'name code')
       .sort({ scheduledAt: 1 })
       .lean();
 
-    res.json({ success: true, meetings });
+    res.json({ success: true, meetings: meetings.map(attachLinkFields) });
   } catch (error) {
     next(error);
   }
@@ -338,19 +430,20 @@ router.get('/:id', protect, async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Meeting not found' });
     }
 
-    // Auth check
-    const classroom = await Classroom.findById(meeting.classroom?._id || meeting.classroom);
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    const isInstructor = classroom && Array.isArray(classroom.instructors)
-      ? classroom.instructors.some(inst => inst.toString() === req.user._id.toString())
-      : false;
-    const isEnrolled = classroom ? classroom.students.some(s => s.student.toString() === req.user._id.toString() && s.status === 'active') : false;
+    await ensureMeetingRoomLink(meeting);
 
-    if (!isAdmin && !isInstructor && !isEnrolled) {
+    const access = await verifyMeetingAccess(meeting, req.user, meeting.classroom);
+    if (!access.allowed) {
       return res.status(403).json({ success: false, message: 'You are not authorized to view this meeting' });
     }
 
-    res.json({ success: true, meeting });
+    const meetingObj = attachLinkFields(meeting.toObject());
+    meetingObj.attendeeCount = Array.isArray(meetingObj.attendees) ? meetingObj.attendees.length : 0;
+    if (!access.isHost) {
+      delete meetingObj.attendees;
+    }
+
+    res.json({ success: true, meeting: meetingObj, isHost: access.isHost });
   } catch (error) {
     next(error);
   }
@@ -360,40 +453,37 @@ router.get('/:id', protect, async (req, res, next) => {
 router.post('/:id/join', protect, async (req, res, next) => {
   try {
     const { id } = req.params;
-    const meeting = await LiveMeeting.findById(id);
+    const meeting = await LiveMeeting.findById(id).populate('classroom', 'name code students instructors createdBy');
     if (!meeting) {
       return res.status(404).json({ success: false, message: 'Meeting not found' });
     }
 
-    const classroom = await Classroom.findById(meeting.classroom?._id || meeting.classroom);
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    const isInstructor = classroom && Array.isArray(classroom.instructors)
-      ? classroom.instructors.some(inst => inst.toString() === req.user._id.toString())
-      : false;
-    const isEnrolled = classroom ? classroom.students.some(s => s.student.toString() === req.user._id.toString() && s.status === 'active') : false;
+    if (meeting.status === 'cancelled' || meeting.status === 'ended') {
+      return res.status(410).json({
+        success: false,
+        message: meeting.status === 'cancelled' ? 'This live class has been cancelled.' : 'This live class has already ended.'
+      });
+    }
 
-    if (!isAdmin && !isInstructor && !isEnrolled) {
+    await ensureMeetingRoomLink(meeting);
+
+    const access = await verifyMeetingAccess(meeting, req.user, meeting.classroom);
+    if (!access.allowed) {
       return res.status(403).json({ success: false, message: 'You are not authorized to join this meeting room' });
     }
 
-    // Auto-log join attendance
-    const alreadyAttended = meeting.attendees.find(a => a.student.toString() === req.user._id.toString() && !a.leftAt);
-    if (!alreadyAttended) {
-      meeting.attendees.push({
-        student: req.user._id,
-        joinedAt: new Date()
-      });
-    }
-    await meeting.save();
-    await upsertMeetingAttendance(meeting, req.user._id);
+    await recordJoinAttendance(meeting, req.user._id);
 
     res.json({
       success: true,
       message: 'Successfully joined meeting lobby',
+      isHost: access.isHost,
       meeting: {
         _id: meeting._id,
         title: meeting.title,
         roomId: meeting.roomId,
+        meetingLink: meeting.meetingLink || buildMeetingPath(meeting.roomId),
+        joinUrl: buildFullJoinUrl(meeting.roomId),
         webexLink: meeting.webexLink,
         webexPassword: meeting.webexPassword,
         status: meeting.status
@@ -407,18 +497,21 @@ router.post('/:id/join', protect, async (req, res, next) => {
 // POST /:id/leave → Student leaves meeting room, log duration
 router.post('/:id/leave', protect, async (req, res, next) => {
   try {
-    const meeting = await LiveMeeting.findById(req.params.id);
+    const meeting = await LiveMeeting.findById(req.params.id).select('classroom scheduledAt attendees');
     if (!meeting) {
       return res.status(404).json({ success: false, message: 'Meeting not found' });
     }
 
-    const attendee = meeting.attendees.find(a => a.student.toString() === req.user._id.toString() && !a.leftAt);
+    const attendee = meeting.attendees.find((a) => a.student && a.student.toString() === req.user._id.toString() && !a.leftAt);
     if (attendee) {
-      attendee.leftAt = new Date();
-      const diffMs = attendee.leftAt - attendee.joinedAt;
-      attendee.duration = Math.round(diffMs / 60000); // duration in minutes
-      await meeting.save();
-      await upsertMeetingAttendance(meeting, req.user._id);
+      const leftAt = new Date();
+      const duration = Math.max(0, Math.round((leftAt.getTime() - new Date(attendee.joinedAt).getTime()) / 60000));
+      await LiveMeeting.updateOne(
+        { _id: meeting._id },
+        { $set: { 'attendees.$[elem].leftAt': leftAt, 'attendees.$[elem].duration': duration } },
+        { arrayFilters: [{ 'elem.student': req.user._id, 'elem.leftAt': null }] }
+      );
+      await upsertSingleAttendance(meeting, req.user._id, attendee.joinedAt, leftAt);
     }
 
     res.json({ success: true, message: 'Successfully left meeting room' });
@@ -460,11 +553,9 @@ router.post('/', async (req, res, next) => {
 
     console.log(`[Meeting Create] Creating Virtual Classroom for classroom: ${classroomDoc.name} (${classroomDoc._id})`);
 
-    const generateRoomId = () => {
-      const r = () => Math.floor(100 + Math.random() * 900);
-      return `${r()}-${r()}-${r()}`;
-    };
-    const roomCode = generateRoomId();
+    const roomCode = await generateUniqueRoomId();
+    const meetingPath = buildMeetingPath(roomCode);
+    const fullJoinUrl = buildFullJoinUrl(roomCode);
 
     const meeting = await LiveMeeting.create({
       classroom: classroomDoc._id,
@@ -474,9 +565,9 @@ router.post('/', async (req, res, next) => {
       duration: duration || 60,
       createdBy: req.user._id,
       roomId: roomCode,
-      meetingLink: `/live/${roomCode}`,
+      meetingLink: meetingPath,
       webexMeetingId: roomCode,
-      webexLink: `/live/${roomCode}`,
+      webexLink: meetingPath,
       webexPassword: '',
       notified: {
         whatsapp: !!sendWhatsApp,
@@ -503,11 +594,12 @@ router.post('/', async (req, res, next) => {
         title: `Live class scheduled: ${title}`,
         message: `${title} is scheduled for ${new Date(scheduledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.`,
         priority: 'medium',
-        actionUrl: `/student/live`,
+        actionUrl: meetingPath,
         metadata: {
           classroom: classroomDoc._id,
           meetingId: meeting._id,
           roomId: roomCode,
+          meetingLink: meetingPath,
         }
       }));
       if (notifications.length > 0) {
@@ -522,23 +614,28 @@ router.post('/', async (req, res, next) => {
           console.log('[Socket Error] Could not emit portal notifications:', socketErr.message);
         }
       }
-      
-      // ── Email: send meeting details via email to all enrolled students ───
+
+      // ── Email: send meeting details via email in batches to avoid provider throttling ─
       try {
         const enrolledStudents = await User.find(
           { _id: { $in: studentIds } },
           'fullName email'
-        );
+        ).lean();
         if (enrolledStudents.length > 0) {
           const { sendMeetingScheduledEmail } = require('../services/emailService');
-          // Fire them in parallel (non-blocking for API response)
-          Promise.all(
-            enrolledStudents.map((student) =>
-              sendMeetingScheduledEmail(student, meeting, classroomDoc.name).catch((err) =>
-                console.error(`[Email Error] Failed to send email to ${student.email}:`, err.message)
-              )
-            )
-          ).catch((err) => console.error('[Email Error] Error sending batch emails:', err));
+          (async () => {
+            const batchSize = 5;
+            for (let i = 0; i < enrolledStudents.length; i += batchSize) {
+              const chunk = enrolledStudents.slice(i, i + batchSize);
+              await Promise.all(
+                chunk.map((student) =>
+                  sendMeetingScheduledEmail(student, meeting, classroomDoc.name).catch((err) =>
+                    console.error(`[Email Error] Failed to send email to ${student.email}:`, err.message)
+                  )
+                )
+              );
+            }
+          })().catch((err) => console.error('[Email Error] Error sending batch emails:', err));
         }
       } catch (emailErr) {
         console.error('[Email Error] Failed to query student details or send emails:', emailErr.message);
@@ -549,15 +646,11 @@ router.post('/', async (req, res, next) => {
         const studentsWithTokens = await User.find(
           { _id: { $in: studentIds }, fcmTokens: { $exists: true, $not: { $size: 0 } } },
           { fcmTokens: 1 }
-        );
+        ).lean();
 
-        // Deduplicate tokens using a Set (fixes double notification issue on same device)
         const allTokens = [...new Set(studentsWithTokens.flatMap((u) => u.fcmTokens))];
 
         if (allTokens.length > 0) {
-          const rawUrl = process.env.CLIENT_URL || 'http://localhost:8080';
-          const urls = rawUrl.split(',').map(u => u.trim()).filter(Boolean);
-          const clientUrl = urls.find(u => u.startsWith('https://')) || urls[0];
           const scheduledTime = new Date(scheduledAt).toLocaleString('en-IN', {
             timeZone: 'Asia/Kolkata',
             day: '2-digit', month: 'short',
@@ -570,10 +663,10 @@ router.post('/', async (req, res, next) => {
             data: {
               type: 'meeting_scheduled',
               meetingId: String(meeting._id),
-              click_action: `${clientUrl}/student/live`,
+              roomId: roomCode,
+              click_action: fullJoinUrl,
             },
           }).then(async ({ invalidTokens }) => {
-            // Purge stale / invalid tokens returned by FCM
             if (invalidTokens && invalidTokens.length > 0) {
               await User.updateMany(
                 { fcmTokens: { $in: invalidTokens } },
@@ -587,12 +680,11 @@ router.post('/', async (req, res, next) => {
         }
       } catch (fcmErr) {
         console.error('[FCM] Push notification failed for meeting creation:', fcmErr.message);
-        // Non-fatal — meeting is still created
       }
     }
 
     if (sendWhatsApp) {
-      console.log(`[WhatsApp Service Mock] Notify classroom students about: "${title}"`);
+      console.log(`[WhatsApp Service Mock] Notify classroom students about: "${title}" (${fullJoinUrl})`);
     }
 
     try {
@@ -602,7 +694,12 @@ router.post('/', async (req, res, next) => {
       }
     } catch (e) {}
 
-    res.status(201).json({ success: true, message: 'Meeting scheduled successfully', meeting });
+    res.status(201).json({
+      success: true,
+      message: 'Meeting scheduled successfully',
+      meeting: attachLinkFields(meeting.toObject()),
+      joinUrl: fullJoinUrl,
+    });
   } catch (error) {
     next(error);
   }
@@ -621,7 +718,13 @@ router.put('/:id', async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'You do not have access to this classroom' });
     }
 
-    Object.assign(meeting, req.body);
+    const editableFields = ['title', 'description', 'scheduledAt', 'duration', 'status', 'joinPassword'];
+    editableFields.forEach((field) => {
+      if (req.body[field] !== undefined) {
+        meeting[field] = req.body[field];
+      }
+    });
+    await ensureMeetingRoomLink(meeting);
     await meeting.save();
 
     try {
@@ -631,7 +734,7 @@ router.put('/:id', async (req, res, next) => {
       }
     } catch (e) {}
 
-    res.json({ success: true, message: 'Meeting updated successfully', meeting });
+    res.json({ success: true, message: 'Meeting updated successfully', meeting: attachLinkFields(meeting.toObject()) });
   } catch (error) {
     next(error);
   }
@@ -688,13 +791,7 @@ router.post('/:id/start', async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'You do not have access to this classroom' });
     }
 
-    if (!meeting.roomId) {
-      const r = () => Math.floor(100 + Math.random() * 900);
-      meeting.roomId = `${r()}-${r()}-${r()}`;
-      meeting.meetingLink = `/live/${meeting.roomId}`;
-      meeting.webexMeetingId = meeting.roomId;
-      meeting.webexLink = `/live/${meeting.roomId}`;
-    }
+    await ensureMeetingRoomLink(meeting);
 
     meeting.status = 'live';
     meeting.startedAt = new Date();
@@ -714,9 +811,9 @@ router.post('/:id/start', async (req, res, next) => {
       io.to(`classroom:${classroomDoc._id}`).emit('meeting:live', {
         meetingId: meeting._id,
         title: meeting.title,
-        roomId: meeting.roomId
+        roomId: meeting.roomId,
+        meetingLink: meeting.meetingLink || buildMeetingPath(meeting.roomId),
       });
-      // also notify global admins/instructors
       io.emit('admin:class-started', { meetingId: meeting._id, roomId: meeting.roomId });
     } catch (socketErr) {
       console.log('[Socket Error] Could not emit class started alert:', socketErr.message);
@@ -731,19 +828,15 @@ router.post('/:id/start', async (req, res, next) => {
           .filter(Boolean);
 
         if (activeStudentIds.length > 0) {
-          // Fetch FCM tokens for all active students in one query
           const studentsWithTokens = await User.find(
             { _id: { $in: activeStudentIds }, fcmTokens: { $exists: true, $not: { $size: 0 } } },
             { fcmTokens: 1 }
-          );
+          ).lean();
 
-          // Deduplicate tokens using a Set (fixes double notification issue on same device)
           const allTokens = [...new Set(studentsWithTokens.flatMap((u) => u.fcmTokens))];
 
           if (allTokens.length > 0) {
-            const rawUrl = process.env.CLIENT_URL || 'http://localhost:8080';
-            const urls = rawUrl.split(',').map(u => u.trim()).filter(Boolean);
-            const clientUrl = urls.find(u => u.startsWith('https://')) || urls[0];
+            const fullJoinUrl = buildFullJoinUrl(meeting.roomId);
             const classroomName = classroomDoc.name || 'your class';
 
             sendFCMNotification(allTokens, {
@@ -753,10 +846,9 @@ router.post('/:id/start', async (req, res, next) => {
                 type: 'live_class_started',
                 meetingId: String(meeting._id),
                 roomId: meeting.roomId,
-                click_action: `${clientUrl}/live/${meeting.roomId}`,
+                click_action: fullJoinUrl,
               },
             }).then(async ({ invalidTokens }) => {
-              // Purge stale / invalid tokens returned by FCM
               if (invalidTokens && invalidTokens.length > 0) {
                 await User.updateMany(
                   { fcmTokens: { $in: invalidTokens } },
@@ -772,10 +864,9 @@ router.post('/:id/start', async (req, res, next) => {
       }
     } catch (fcmErr) {
       console.error('[FCM] Push notification failed for class start:', fcmErr.message);
-      // Non-fatal — the class still starts even if push fails
     }
 
-    res.json({ success: true, message: 'Live class started successfully', meeting });
+    res.json({ success: true, message: 'Live class started successfully', meeting: attachLinkFields(meeting.toObject()) });
   } catch (error) {
     next(error);
   }
@@ -795,20 +886,8 @@ router.post('/:id/end', async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'You do not have access to this classroom' });
     }
 
-    meeting.status = 'ended';
-    meeting.endedAt = new Date();
-
-    // Auto-mark leftAt for attendees still in room
-    meeting.attendees.forEach(attendee => {
-      if (!attendee.leftAt) {
-        attendee.leftAt = meeting.endedAt;
-        const diffMs = attendee.leftAt - attendee.joinedAt;
-        attendee.duration = Math.round(diffMs / 60000);
-      }
-    });
-
-    await meeting.save();
-    await Promise.all(meeting.attendees.map((attendee) => upsertMeetingAttendance(meeting, attendee.student)));
+    const endedAt = new Date();
+    await finalizeAllMeetingAttendance(meeting, endedAt);
 
     try {
       const classroomsRouter = require('./classrooms');
@@ -821,12 +900,19 @@ router.post('/:id/end', async (req, res, next) => {
     try {
       const { getIO } = require('../config/socket');
       const io = getIO();
-      io.to(`classroom:${meeting.classroom}`).emit('meeting:ended', { meetingId: meeting._id });
+      io.to(`classroom:${meeting.classroom}`).emit('meeting:ended', { meetingId: meeting._id, roomId: meeting.roomId });
+      if (meeting.roomId) {
+        io.to(meeting.roomId).emit('meeting-ended');
+      }
     } catch (socketErr) {
       console.log('[Socket Error] Could not emit class ended alert:', socketErr.message);
     }
 
-    res.json({ success: true, message: 'Live class ended successfully', meeting });
+    res.json({
+      success: true,
+      message: 'Live class ended successfully',
+      meeting: { ...attachLinkFields(meeting.toObject()), status: 'ended', endedAt },
+    });
   } catch (error) {
     next(error);
   }

@@ -24,6 +24,25 @@ function LiveClassesTab({ classroomId, refreshClassroom, isFetching }: { classro
   const [notifyStudents, setNotifyStudents] = useState(true);
   const [saving, setSaving] = useState(false);
   const [startingMeetingId, setStartingMeetingId] = useState<string | null>(null);
+  const [copiedMeetingId, setCopiedMeetingId] = useState<string | null>(null);
+
+  const getJoinUrl = (m: any) => {
+    const code = m.roomId || m.id;
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://www.axonmedacademy.com";
+    return code ? `${origin}/live/${code}` : "";
+  };
+
+  const handleCopyJoinLink = (m: any) => {
+    const url = getJoinUrl(m);
+    if (!url) return;
+    navigator.clipboard?.writeText(url).then(() => {
+      setCopiedMeetingId(String(m.id || m.roomId));
+      toast.success("Joining link copied to clipboard!");
+      setTimeout(() => setCopiedMeetingId(null), 2000);
+    }).catch(() => {
+      toast.error("Could not copy link");
+    });
+  };
   const formatForDateTimeLocal = (value: string) => {
     if (!value) return "";
     // normalize ISO and local datetime values for the browser picker
@@ -81,7 +100,7 @@ function LiveClassesTab({ classroomId, refreshClassroom, isFetching }: { classro
     if (!form.title || !form.scheduledAt) return;
     setSaving(true);
     createMeeting({
-      classroom: cls?.code || classroomId,
+      classroom: classroomId || cls?.code || "",
       title: form.title,
       description: form.description,
       scheduledAt: new Date(form.scheduledAt).toISOString(),
@@ -100,7 +119,8 @@ function LiveClassesTab({ classroomId, refreshClassroom, isFetching }: { classro
         }
         setForm({ title: "", description: "", scheduledAt: "", duration: 60 });
         setShowForm(false);
-        toast.success("Live class scheduled successfully!");
+        const link = res?.joinUrl || (res?.meeting?.roomId ? `${window.location.origin}/live/${res.meeting.roomId}` : "");
+        toast.success(link ? `Live class scheduled! Joining link: ${link}` : "Live class scheduled successfully!");
         await refreshClassroom();
       })
       .catch((err) => {
@@ -201,6 +221,38 @@ function LiveClassesTab({ classroomId, refreshClassroom, isFetching }: { classro
                         <span>{m.duration} min</span>
                         <span>{(m.attendees || []).length} joined</span>
                       </div>
+                      {(m.roomId || m.id) && (
+                        <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-cream/5 border border-cream/10 px-2 py-0.5 text-[11px] font-mono text-cream/80 max-w-full truncate">
+                            <LuLink className="h-3 w-3 text-lime shrink-0" />
+                            <span className="truncate">{getJoinUrl(m)}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyJoinLink(m)}
+                            className="inline-flex items-center gap-1 rounded-md bg-cream/10 hover:bg-cream/20 px-2 py-0.5 text-[11px] font-semibold text-lime transition-colors"
+                          >
+                            {copiedMeetingId === String(m.id || m.roomId) ? (
+                              <>
+                                <LuCheck className="h-3 w-3" /> Copied
+                              </>
+                            ) : (
+                              <>
+                                <LuCopy className="h-3 w-3" /> Copy Link
+                              </>
+                            )}
+                          </button>
+                          {m.status === "scheduled" && (
+                            <Link
+                              to="/live/$roomId"
+                              params={{ roomId: m.roomId || m.id }}
+                              className="inline-flex items-center gap-1 rounded-md bg-cream/10 hover:bg-cream/20 px-2 py-0.5 text-[11px] font-semibold text-cream transition-colors"
+                            >
+                              <LuVideo className="h-3 w-3" /> Open Room
+                            </Link>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="flex gap-2 shrink-0">
                       {m.status === "scheduled" && (

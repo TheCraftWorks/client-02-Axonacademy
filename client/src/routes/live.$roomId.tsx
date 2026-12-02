@@ -1,8 +1,7 @@
 import { createFileRoute, useNavigate, Navigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { isMobileDevice } from '@/utils/deviceDetect';
-import { openNativeApp } from '@/utils/nativeApp';
 import { Provider, useDispatch, useSelector } from 'react-redux';
+import { toast } from 'sonner';
 import { store } from '@/store';
 import { useClassroomStore } from '@/lib/classroomStore';
 import { playJoinSound, playHandSound } from '@/utils/sounds';
@@ -11,30 +10,64 @@ import { api, joinMeetingByRoomId, heartbeatMeetingByRoomId, leaveMeetingByRoomI
 import '@livekit/components-styles';
 import '../index.css';
 import {
-  setStatus, addParticipant, removeParticipant,
+  setStatus, addParticipant, removeParticipant, setParticipants,
   addToWaiting, removeFromWaiting, addMessage,
   resetMeeting, setRoomId, setScreenSharing, setRaisedHands,
   addRaisedHand, removeRaisedHand,
 } from '@/store/slices/meetingSlice';
-import { LiveKitRoom, useLocalParticipant } from '@livekit/components-react';
+import { LiveKitRoom, RoomAudioRenderer, useLocalParticipant, useRoomContext } from '@livekit/components-react';
+import { ConnectionState, ParticipantEvent, Track } from 'livekit-client';
 import VideoGrid from '@/components/meeting/VideoGrid';
 import ControlBar from '@/components/meeting/ControlBar';
 import ChatPanel from '@/components/meeting/ChatPanel';
 import ParticipantsPanel from '@/components/meeting/ParticipantsPanel';
 import WaitingPanel from '@/components/meeting/WaitingPanel';
 
-// Default connection details
-const LK_SERVER_URL = import.meta.env.VITE_LIVEKIT_URL || "wss://your-livekit-server-url";
+const LK_SERVER_URL = import.meta.env.VITE_LIVEKIT_URL || 'wss://axon-6ojdv3b4.livekit.cloud';
 
 export const Route = createFileRoute('/live/$roomId')({
   component: LiveClassroomWrapper,
 });
 
 function LiveClassroomWrapper() {
-  const { currentUser } = useClassroomStore();
+  const { roomId } = Route.useParams();
+  const { currentUser, authReady } = useClassroomStore();
+  const [hasMounted, setHasMounted] = useState(false);
+
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
+
+  if (!hasMounted || !authReady) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '14px',
+        background: '#06060E',
+        color: '#fff',
+        fontFamily: 'Plus Jakarta Sans, sans-serif',
+      }}>
+        <div style={{
+          width: '40px',
+          height: '40px',
+          border: '3px solid rgba(124,58,237,0.3)',
+          borderTopColor: '#7C3AED',
+          borderRadius: '50%',
+          animation: 'spin 0.9s linear infinite',
+        }} />
+        <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.75)', margin: 0 }}>
+          Joining live classroom...
+        </p>
+      </div>
+    );
+  }
 
   if (!currentUser) {
-    return <Navigate to="/login" />;
+    return <Navigate to="/login" search={{ redirect: `/live/${roomId}` }} />;
   }
 
   return (
@@ -50,7 +83,7 @@ function LiveClassroomRoom() {
   const dispatch = useDispatch();
 
   const { currentUser: user, accessToken: token } = useClassroomStore();
-  const { status, activePanel, raisedHands } = useSelector((s: any) => s.meeting);
+  const { status, activePanel, raisedHands, participants } = useSelector((s: any) => s.meeting);
 
   if (!routeRoomId || routeRoomId === 'undefined' || routeRoomId === 'null') {
     return <Navigate to={user?.role === 'student' ? '/student/live' : '/admin/dashboard'} replace />;
@@ -62,7 +95,7 @@ function LiveClassroomRoom() {
     if (!isCapacitor) return;
 
     if (navigator.mediaDevices && !(navigator.mediaDevices as any).getDisplayMedia) {
-      (navigator.mediaDevices as any).getDisplayMedia = async function (options?: any) {
+      (navigator.mediaDevices as any).getDisplayMedia = async function () {
         let canvas = document.getElementById('native-screen-share-canvas') as HTMLCanvasElement;
         if (!canvas) {
           canvas = document.createElement('canvas');
@@ -109,7 +142,7 @@ function LiveClassroomRoom() {
             const blob = new Blob([bytes], { type: 'image/jpeg' });
             const bitmap = await createImageBitmap(blob);
             if (lastLoadedImg && (lastLoadedImg as any).close) {
-              try { (lastLoadedImg as any).close(); } catch (err) {}
+              try { (lastLoadedImg as any).close(); } catch {}
             }
             lastLoadedImg = bitmap as any;
             if (ctx) {
@@ -127,14 +160,12 @@ function LiveClassroomRoom() {
         }, 120);
 
         await ScreenShare.startScreenShare();
-        
-        // Play silent audio to prevent WebView / Chromium background throttling
+
         let silentAudio = document.getElementById('silent-background-audio') as HTMLAudioElement;
         if (!silentAudio) {
           silentAudio = document.createElement('audio');
           silentAudio.id = 'silent-background-audio';
           silentAudio.loop = true;
-          // 1-second silent WAV base64 data URI
           silentAudio.src = 'data:audio/wav;base64,UklGRjIAAABXQVZFZm10IBIAAAABAAEAQB8AAEAfAAABAAgAAABmYWN0BAAAAAAAAABkYXRhAAAAAA==';
           silentAudio.style.display = 'none';
           document.body.appendChild(silentAudio);
@@ -161,23 +192,16 @@ function LiveClassroomRoom() {
           clearInterval(tickInterval);
           originalStop();
           listener.remove();
-          if (stopListener) {
-            stopListener.remove();
-          }
+          if (stopListener) stopListener.remove();
           ScreenShare.stopScreenShare().catch(console.error);
-          if (canvas.parentNode) {
-            canvas.parentNode.removeChild(canvas);
-          }
-          
-          // Stop and cleanup silent audio
+          if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+
           const silentAudioEl = document.getElementById('silent-background-audio') as HTMLAudioElement;
           if (silentAudioEl) {
             try {
               silentAudioEl.pause();
               silentAudioEl.remove();
-            } catch (err) {
-              console.error('[ScreenShare] Error stopping silent audio:', err);
-            }
+            } catch {}
           }
         };
 
@@ -196,18 +220,22 @@ function LiveClassroomRoom() {
     };
   }, []);
 
-  const isStaff = user?.role !== 'student';
+  const isStaff = ['admin', 'superadmin', 'faculty', 'staff'].includes(user?.role || '');
+  const isCapacitor = typeof window !== 'undefined' && Boolean((window as any).Capacitor);
+  const canScreenShare = isCapacitor || (
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices) &&
+    typeof navigator.mediaDevices.getDisplayMedia === 'function'
+  );
+
   const [liveRoomId, setLiveRoomId] = useState<string | null>(routeRoomId);
   const roomIdRef = useRef<string | null>(routeRoomId);
   const [lkToken, setLkToken] = useState<string | null>(null);
+  const [roomError, setRoomError] = useState<string>('');
+  const [canSpeak, setCanSpeak] = useState<boolean>(isStaff);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
 
-  const [continueInBrowser, setContinueInBrowser] = useState(false);
-  const isMobileOrTablet = isMobileDevice();
-  const isCapacitor = typeof window !== 'undefined' && (window as any).Capacitor;
-  const showRedirectOverlay = isMobileOrTablet && !isCapacitor && !continueInBrowser;
-
-  // Intercept Android hardware back button & browser back swipe to ask confirmation before leaving live class
+  // Intercept Android hardware back button & browser back swipe before leaving live class
   useEffect(() => {
     if (status !== 'live') return;
 
@@ -215,7 +243,7 @@ function LiveClassroomRoom() {
     import('@capacitor/app').then(({ App }) => {
       App.addListener('backButton', () => {
         setShowExitConfirm(true);
-      }).then(l => { capacitorListener = l; });
+      }).then((l) => { capacitorListener = l; });
     }).catch(() => {});
 
     const handlePopState = (e: PopStateEvent) => {
@@ -230,73 +258,57 @@ function LiveClassroomRoom() {
     return () => {
       window.removeEventListener('popstate', handlePopState);
       if (capacitorListener && capacitorListener.remove) {
-        capacitorListener.remove();
+        capacitorListener.remove().catch(() => {});
       }
     };
   }, [status]);
 
-  // Auto redirect to app if on mobile/tablet browser when class becomes live and token is fetched
-  useEffect(() => {
-    if (showRedirectOverlay && status === 'live' && liveRoomId && lkToken) {
-      openNativeApp(liveRoomId, lkToken);
-    }
-  }, [showRedirectOverlay, status, liveRoomId, lkToken]);
-
-  // REST API calls to track attendance in MongoDB
+  // REST API attendance tracking & heartbeat
   useEffect(() => {
     if (status !== 'live' || !liveRoomId || liveRoomId === 'new') return;
 
-    if (user?.role === 'student') {
-      const joinMeeting = async () => {
-        try {
-          await joinMeetingByRoomId(liveRoomId);
-        } catch (err) {
-          console.error('Failed to log meeting join in DB:', err);
-        }
-      };
-      void joinMeeting();
+    const recordJoin = async () => {
+      try {
+        await joinMeetingByRoomId(liveRoomId);
+      } catch (err) {
+        console.warn('Attendance join notice:', err);
+      }
+    };
+    void recordJoin();
 
-      const heartbeatInterval = setInterval(async () => {
-        try {
-          await heartbeatMeetingByRoomId(liveRoomId);
-        } catch (err) {
-          console.error('Failed to send meeting heartbeat to DB:', err);
-        }
-      }, 30000);
+    const heartbeatInterval = setInterval(async () => {
+      try {
+        await heartbeatMeetingByRoomId(liveRoomId);
+      } catch (err) {
+        console.warn('Attendance heartbeat warning:', err);
+      }
+    }, 30000);
 
-      return () => {
-        clearInterval(heartbeatInterval);
-        const leaveMeeting = async () => {
-          try {
-            await leaveMeetingByRoomId(liveRoomId);
-          } catch (err) {
-            console.error('Failed to log meeting leave in DB:', err);
-          }
-        };
-        void leaveMeeting();
-      };
-    }
-  }, [status, liveRoomId, user?.role]);
+    return () => {
+      clearInterval(heartbeatInterval);
+      void leaveMeetingByRoomId(liveRoomId).catch(() => {});
+    };
+  }, [status, liveRoomId]);
 
-  // Media state — visual state kept in React; actual LiveKit calls go via lkActionsRef
-  const [audioEnabled, setAudioEnabled] = useState(true);
-  const [videoEnabled, setVideoEnabled] = useState(true);
+  // Media UI state (actual state synced from LiveKit in _MediaControllerSync)
+  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [videoEnabled, setVideoEnabled] = useState(false);
 
-  // Dynamic Room options optimized for roles (staff gets high-quality audio & no AGC/DTX)
   const roomOptions = useMemo(() => ({
     adaptiveStream: { pixelDensity: 'screen' as const },
     dynacast: true,
     audioCaptureDefaults: {
-      autoGainControl: isStaff ? false : true, // disable AGC for staff to keep voice natural/clear, keep enabled for students
+      autoGainControl: !isStaff,
       echoCancellation: true,
       noiseSuppression: true,
     },
     publishDefaults: {
-      audioBitrate: isStaff ? 96000 : 32000,   // 96kbps high-quality for staff, 32kbps for students
-      dtx: isStaff ? false : true,              // disable DTX for staff to prevent clipping, enable for students to save bandwidth
+      audioBitrate: isStaff ? 96000 : 32000,
+      dtx: !isStaff,
+      simulcast: true,
       screenShareEncoding: {
         maxBitrate: 3000000,
-        maxFramerate: 15,
+        maxFramerate: 30,
       },
     },
   }), [isStaff]);
@@ -306,7 +318,7 @@ function LiveClassroomRoom() {
   useEffect(() => {
     isScreenSharingRef.current = isScreenSharingState;
   }, [isScreenSharingState]);
-  // Ref that _MediaControllerSync populates once it has LiveKit room context
+
   const lkActionsRef = useRef<{
     toggleAudio: () => Promise<void>;
     toggleVideo: () => Promise<void>;
@@ -320,32 +332,65 @@ function LiveClassroomRoom() {
 
   const startTimer = useCallback(() => {
     clearInterval(timerRef.current);
-    timerRef.current = setInterval(() => setElapsed(e => e + 1), 1000);
+    timerRef.current = setInterval(() => setElapsed((e) => e + 1), 1000);
   }, []);
 
-  useEffect(() => { roomIdRef.current = liveRoomId; }, [liveRoomId]);
+  useEffect(() => {
+    roomIdRef.current = liveRoomId;
+  }, [liveRoomId]);
 
-  // Fetch LiveKit Token
-  const fetchLiveKitToken = async (roomIdentifier: string, uName: string) => {
+  // Fetch LiveKit Token & verify enrollment/session
+  const fetchLiveKitToken = useCallback(async (roomIdentifier: string) => {
     try {
-      const data = await api.get(`/livekit/get-token?room=${roomIdentifier}`);
+      const data = await api.get(`/livekit/get-token?room=${encodeURIComponent(roomIdentifier)}`);
+      if (!data?.token) {
+        throw new Error('Could not initialize streaming session.');
+      }
+      if (data.roomName && data.roomName !== liveRoomId) {
+        setLiveRoomId(data.roomName);
+        roomIdRef.current = data.roomName;
+        dispatch(setRoomId(data.roomName));
+      }
+      if (typeof data.canPublish === 'boolean') {
+        setCanSpeak(Boolean(isStaff || data.canPublish));
+      }
       setLkToken(data.token);
-    } catch (err) {
+      setRoomError('');
+    } catch (err: any) {
       console.error('LK Token fetch error:', err);
+      setRoomError(err?.message || 'Unable to connect to the live class room.');
       dispatch(setStatus('error'));
     }
-  };
+  }, [dispatch, isStaff, liveRoomId]);
 
   useEffect(() => {
     let mounted = true;
     let socket: any;
+    let cancelled = false;
 
     const run = async () => {
+      // First verify access & canonical roomId with backend REST API
+      let canonicalRoom = routeRoomId;
+      try {
+        const joinRes = await joinMeetingByRoomId(routeRoomId);
+        if (!mounted || cancelled) return;
+        const resolved = joinRes?.meeting?.roomId || routeRoomId;
+        canonicalRoom = resolved;
+        setLiveRoomId(resolved);
+        roomIdRef.current = resolved;
+        dispatch(setRoomId(resolved));
+      } catch (err: any) {
+        if (!mounted || cancelled) return;
+        const msg = err?.message || 'Unable to verify your enrollment for this live class.';
+        setRoomError(msg);
+        dispatch(setStatus('error'));
+        return;
+      }
+
       socket = connectSocket({ token: token || undefined });
 
       socket.on('connect_error', (err: any) => {
         console.warn('[Socket] Temporary connection error:', err?.message || err);
-        // Do not immediately throw user to error screen on transient disconnect; Socket.io auto-reconnects
       });
 
       socket.on('host-reconnecting', ({ gracePeriodSec }: any) => {
@@ -353,9 +398,9 @@ function LiveClassroomRoom() {
         dispatch(addMessage({
           senderId: '__system__',
           senderName: 'System',
-          message: `Host connection lost. Reconnecting (grace period ${gracePeriodSec}s)...`,
+          message: `Instructor reconnecting (grace period ${gracePeriodSec}s)...`,
           timestamp: Date.now(),
-          _system: true
+          _system: true,
         }));
       });
 
@@ -364,63 +409,114 @@ function LiveClassroomRoom() {
         dispatch(addMessage({
           senderId: '__system__',
           senderName: 'System',
-          message: `Host reconnected successfully.`,
+          message: 'Instructor reconnected.',
           timestamp: Date.now(),
-          _system: true
+          _system: true,
         }));
       });
 
       socket.on('admitted', ({ roomId: admittedRoomId, existingParticipants }: any) => {
         if (!mounted) return;
+        if (Array.isArray(existingParticipants)) {
+          dispatch(setParticipants(existingParticipants));
+        }
         socket.emit('join-room', { roomId: admittedRoomId }, (res: any) => {
           if (!mounted) return;
+          if (res?.error) {
+            setRoomError(res.error);
+            dispatch(setStatus('error'));
+            return;
+          }
           dispatch(setStatus('live'));
+          if (Array.isArray(res?.existingParticipants)) {
+            dispatch(setParticipants(res.existingParticipants));
+          }
           if (res?.raisedHands) dispatch(setRaisedHands(res.raisedHands));
           startTimer();
-          fetchLiveKitToken(admittedRoomId, user?.name || '');
+          void fetchLiveKitToken(admittedRoomId);
         });
       });
 
-      socket.on('rejected', () => { if (mounted) dispatch(setStatus('rejected')); });
+      socket.on('rejected', () => {
+        if (mounted) dispatch(setStatus('rejected'));
+      });
 
-      socket.on('user-joined', ({ socketId, name, role }: any) => {
+      socket.on('room-participants-sync', ({ participants: synced }: any) => {
+        if (!mounted || !Array.isArray(synced)) return;
+        dispatch(setParticipants(synced));
+      });
+
+      socket.on('user-joined', ({ socketId, userId, name, role, silent }: any) => {
         if (!mounted) return;
-        dispatch(addParticipant({ socketId, name, role }));
-        dispatch(addMessage({ senderId: '__system__', senderName: 'System', message: `${name} joined the class`, timestamp: Date.now(), _system: true }));
+        dispatch(addParticipant({ socketId, userId, name, role }));
+        if (!silent) {
+          dispatch(addMessage({
+            senderId: '__system__',
+            senderName: 'System',
+            message: `${name} joined the class`,
+            timestamp: Date.now(),
+            _system: true,
+          }));
+        }
       });
 
       socket.on('join-request', ({ socketId, name }: any) => {
         if (!mounted) return;
         dispatch(addToWaiting({ socketId, name }));
-        setJoinRequests(prev => [...prev, { socketId, name, id: Date.now() }]);
+        setJoinRequests((prev) => [...prev, { socketId, name, id: Date.now() }]);
         if (isStaff) playJoinSound();
       });
 
-      socket.on('user-left', ({ socketId, name }: any) => {
+      socket.on('user-left', ({ socketId, name, silent }: any) => {
         if (!mounted) return;
         dispatch(removeParticipant(socketId));
         dispatch(removeFromWaiting(socketId));
         dispatch(removeRaisedHand(socketId));
-        if (name) {
-          dispatch(addMessage({ senderId: '__system__', senderName: 'System', message: `${name} left the class`, timestamp: Date.now(), _system: true }));
+        if (name && !silent) {
+          dispatch(addMessage({
+            senderId: '__system__',
+            senderName: 'System',
+            message: `${name} left the class`,
+            timestamp: Date.now(),
+            _system: true,
+          }));
         }
       });
 
-      socket.on('meeting-ended', () => { if (mounted) dispatch(setStatus('ended')); });
+      socket.on('speaker-permission-changed', ({ userId: targetUserId, canPublish }: any) => {
+        if (!mounted) return;
+        if (String(targetUserId) === String(user?.id)) {
+          const allowed = Boolean(canPublish || isStaff);
+          setCanSpeak(allowed);
+          if (allowed) {
+            toast.success('Instructor allowed you to speak. You can turn on your microphone.');
+          } else {
+            toast.info('Your microphone permission was muted by instructor.');
+          }
+        }
+      });
+
+      socket.on('meeting-ended', () => {
+        if (mounted) dispatch(setStatus('ended'));
+      });
 
       socket.on('kicked', () => {
         if (!mounted) return;
         dispatch(resetMeeting());
-        navigate({ to: '/' });
+        navigate({ to: user?.role === 'student' ? '/student/live' : '/admin/dashboard' });
       });
 
-      socket.on('new-message', (msg: any) => { if (mounted) dispatch(addMessage(msg)); });
+      socket.on('new-message', (msg: any) => {
+        if (mounted) dispatch(addMessage(msg));
+      });
+
       socket.on('hand-raised', (data: any) => {
         if (mounted) {
           dispatch(addRaisedHand(data));
           if (isStaff) playHandSound();
         }
       });
+
       socket.on('hand-lowered', (data: any) => {
         if (mounted) dispatch(removeRaisedHand(data?.socketId || data));
       });
@@ -428,36 +524,46 @@ function LiveClassroomRoom() {
       const onConnect = () => {
         if (!mounted) return;
         if (isStaff) {
-          socket.emit('staff-create-room', { roomId: routeRoomId }, (res: any) => {
+          socket.emit('staff-create-room', { roomId: canonicalRoom }, (res: any) => {
             if (!mounted) return;
             if (res?.error) {
+              setRoomError(res.error);
               dispatch(setStatus('error'));
               return;
             }
-            const resolvedRoomId = res.roomId;
+            const resolvedRoomId = res?.roomId || canonicalRoom;
             setLiveRoomId(resolvedRoomId);
             roomIdRef.current = resolvedRoomId;
             dispatch(setRoomId(resolvedRoomId));
             dispatch(setStatus('live'));
+            if (Array.isArray(res?.participants)) {
+              dispatch(setParticipants(res.participants));
+            }
             if (res?.raisedHands) dispatch(setRaisedHands(res.raisedHands));
             startTimer();
-            fetchLiveKitToken(resolvedRoomId, user?.name || '');
+            void fetchLiveKitToken(resolvedRoomId);
           });
         } else {
           dispatch(setStatus('waiting'));
-          socket.emit('student-request-join', { roomId: routeRoomId }, (res: any) => {
-            if (res?.error) dispatch(setStatus('error'));
+          socket.emit('student-request-join', { roomId: canonicalRoom }, (res: any) => {
+            if (!mounted) return;
+            if (res?.error) {
+              setRoomError(res.error);
+              dispatch(setStatus('error'));
+            }
           });
         }
       };
 
-      if (socket.connected) { onConnect(); } else { socket.once('connect', onConnect); }
+      if (socket.connected) onConnect();
+      else socket.once('connect', onConnect);
     };
 
-    run();
+    void run();
 
     return () => {
       mounted = false;
+      cancelled = true;
       clearInterval(timerRef.current);
       const s = getSocket();
       if (s) {
@@ -467,32 +573,67 @@ function LiveClassroomRoom() {
       }
       dispatch(resetMeeting());
     };
-  }, [routeRoomId, token, user?.name, isStaff, startTimer, dispatch, navigate]);
+  }, [routeRoomId, token, user?.id, user?.role, isStaff, startTimer, dispatch, navigate, fetchLiveKitToken]);
 
   const getRoomId = () => liveRoomId || routeRoomId;
   const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   const displayRoomId = liveRoomId && liveRoomId !== 'new' ? liveRoomId : routeRoomId;
+  const dashboardRoute = user?.role === 'student' ? '/student/live' : '/admin/dashboard';
 
-  const handleEnd = () => {
+  const handleLeaveRoom = useCallback(() => {
+    const roomId = getRoomId();
+    const s = getSocket();
+    s?.emit('leave-room', { roomId });
+    if (roomId) void leaveMeetingByRoomId(roomId).catch(() => {});
+    disconnectSocket();
+    dispatch(resetMeeting());
+    navigate({ to: dashboardRoute });
+  }, [dispatch, navigate, dashboardRoute, liveRoomId, routeRoomId]);
+
+  const handleEndClass = useCallback(() => {
     const roomId = getRoomId();
     const s = getSocket();
     if (isStaff) s?.emit('end-meeting', { roomId });
     else s?.emit('leave-room', { roomId });
+    if (roomId) void leaveMeetingByRoomId(roomId).catch(() => {});
     disconnectSocket();
     dispatch(resetMeeting());
-    navigate({ to: '/' });
-  };
+    navigate({ to: dashboardRoute });
+  }, [isStaff, dispatch, navigate, dashboardRoute, liveRoomId, routeRoomId]);
+
+  const handleControlEndClick = useCallback(() => {
+    if (isStaff) {
+      setShowExitConfirm(true);
+    } else {
+      handleLeaveRoom();
+    }
+  }, [isStaff, handleLeaveRoom]);
+
+  // Do NOT end the class on transient LiveKit WebRTC disconnects!
+  const handleLkDisconnected = useCallback(() => {
+    setIsScreenSharingState(false);
+    dispatch(setScreenSharing(false));
+  }, [dispatch]);
+
+  const handleLkError = useCallback((err: Error) => {
+    console.warn('[LiveKit Room Warning]', err?.message || err);
+  }, []);
+
+  const handleMediaDeviceFailure = useCallback((failure?: any) => {
+    console.warn('[Media Device Warning]', failure);
+  }, []);
 
   const copyLink = () => {
     const roomId = getRoomId();
     if (!roomId) return;
     navigator.clipboard.writeText(`${window.location.origin}/live/${roomId}`).then(() => {
       setLinkCopied(true);
+      toast.success('Class joining link copied!');
       setTimeout(() => setLinkCopied(false), 2500);
-    });
+    }).catch(() => {});
   };
 
-  const dismissRequest = (id: number) => setJoinRequests(prev => prev.filter(r => r.id !== id));
+  const dismissRequest = (id: number) => setJoinRequests((prev) => prev.filter((r) => r.id !== id));
 
   const admitFromToast = (req: any) => {
     getSocket()?.emit('admit-student', { roomId: getRoomId(), targetSocketId: req.socketId });
@@ -506,169 +647,70 @@ function LiveClassroomRoom() {
     dismissRequest(req.id);
   };
 
-  if (showRedirectOverlay) {
-    return (
-      <div style={{
-        height: '100vh',
-        background: 'radial-gradient(ellipse 80% 60% at 50% 0%, rgba(124,58,237,0.3), transparent), #070412',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexDirection: 'column',
-        padding: '20px',
-        fontFamily: 'Plus Jakarta Sans, sans-serif',
-        color: '#fff',
-        textAlign: 'center'
-      }}>
-        <div style={{
-          background: 'rgba(255, 255, 255, 0.03)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          backdropFilter: 'blur(16px)',
-          borderRadius: '24px',
-          padding: '40px 32px',
-          maxWidth: '440px',
-          width: '100%',
-          boxShadow: '0 20px 40px rgba(0, 0, 0, 0.5)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '24px'
-        }}>
-          {/* Logo / Icon */}
-          <div style={{
-            width: '64px',
-            height: '64px',
-            borderRadius: '16px',
-            background: 'linear-gradient(135deg, #7C3AED, #A855F7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 8px 16px rgba(124, 58, 237, 0.3)'
-          }}>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 10l4.553-2.069A1 1 0 0121 8.82v6.362a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z" />
-            </svg>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <h2 style={{ fontSize: '24px', fontWeight: '800', margin: 0, letterSpacing: '-0.02em' }}>Axon Med Academy</h2>
-            <p style={{ color: '#A78BFA', fontSize: '14px', fontWeight: '600', margin: 0 }}>Live Class & Screen Share Optimization</p>
-          </div>
-
-          <p style={{ color: 'rgba(255, 255, 255, 0.7)', fontSize: '14px', lineHeight: '1.6', margin: 0 }}>
-            To start or view screen sharing on mobile and tablet devices, please open this class in the <strong>EduMeet Live App</strong>.
-          </p>
-
-          <div style={{ display: 'flex', flexDirection: 'column', width: '100%', gap: '12px', marginTop: '8px' }}>
-            <button
-              onClick={() => openNativeApp(displayRoomId || '', lkToken || '')}
-              style={{
-                width: '100%',
-                padding: '14px',
-                background: 'linear-gradient(135deg, #7C3AED, #A855F7)',
-                border: 'none',
-                borderRadius: '12px',
-                color: '#fff',
-                fontWeight: '700',
-                fontSize: '15px',
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-                boxShadow: '0 4px 12px rgba(124, 58, 237, 0.2)'
-              }}
-            >
-              Open in App
-            </button>
-
-            <a
-              href="/uploads/app-release.apk"
-              download
-              style={{
-                width: '100%',
-                padding: '12px',
-                background: 'rgba(255, 255, 255, 0.05)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                borderRadius: '12px',
-                color: '#E2E8F0',
-                fontWeight: '600',
-                fontSize: '14px',
-                textDecoration: 'none',
-                cursor: 'pointer',
-                display: 'inline-block',
-                boxSizing: 'border-box',
-                transition: 'all 0.2s'
-              }}
-            >
-              Download APK
-            </a>
-          </div>
-
-          <button
-            onClick={() => setContinueInBrowser(true)}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: 'rgba(255, 255, 255, 0.4)',
-              fontSize: '13px',
-              fontWeight: '500',
-              cursor: 'pointer',
-              textDecoration: 'underline',
-              marginTop: '4px'
-            }}
-          >
-            Continue in browser anyway
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   if (status === 'waiting') {
     return (
-      <div style={{ height: '100vh', background: 'radial-gradient(ellipse 80% 60% at 50% 0%, rgba(124,58,237,0.3), transparent), #070412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '24px', fontFamily: 'Plus Jakarta Sans, sans-serif' }}>
-        <h2 style={{ color: '#fff', fontSize: '24px', fontWeight: '700', marginBottom: '8px' }}>Waiting for the host</h2>
-        <button onClick={() => navigate({ to: '/' })} style={{ background: 'none', border: '1px solid rgba(255,255,255,0.15)', color: 'rgba(255,255,255,0.5)', borderRadius: '8px', padding: '8px 20px', cursor: 'pointer', fontFamily: 'inherit', fontSize: '13px' }}>Cancel</button>
+      <div style={{ height: '100vh', background: 'radial-gradient(ellipse 80% 60% at 50% 0%, rgba(124,58,237,0.3), transparent), #070412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '20px', fontFamily: 'Plus Jakarta Sans, sans-serif', padding: '20px', textAlign: 'center' }}>
+        <div style={{ width: '40px', height: '40px', border: '3px solid rgba(124,58,237,0.3)', borderTopColor: '#7C3AED', borderRadius: '50%', animation: 'spin 0.9s linear infinite' }} />
+        <h2 style={{ color: '#fff', fontSize: '22px', fontWeight: '700', margin: 0 }}>Connecting to Live Class...</h2>
+        <button onClick={() => navigate({ to: dashboardRoute })} style={{ background: 'none', border: '1px solid rgba(255,255,255,0.15)', color: 'rgba(255,255,255,0.65)', borderRadius: '8px', padding: '8px 20px', cursor: 'pointer', fontFamily: 'inherit', fontSize: '13px' }}>Cancel</button>
       </div>
     );
   }
 
   if (status === 'rejected') {
     return (
-      <div style={{ height: '100vh', background: '#070412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '20px', fontFamily: 'Plus Jakarta Sans, sans-serif' }}>
+      <div style={{ height: '100vh', background: '#070412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '20px', fontFamily: 'Plus Jakarta Sans, sans-serif', padding: '20px', textAlign: 'center' }}>
         <div style={{ fontSize: '56px' }}>🚫</div>
         <h2 style={{ color: '#fff', fontSize: '24px', fontWeight: '700' }}>Entry Declined</h2>
-        <button className="btn-primary" onClick={() => navigate({ to: '/' })}>Return to Dashboard</button>
+        <button className="btn-primary" onClick={() => navigate({ to: dashboardRoute })}>Return to Classes</button>
       </div>
     );
   }
 
   if (status === 'ended') {
     return (
-      <div style={{ height: '100vh', background: '#070412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '20px', fontFamily: 'Plus Jakarta Sans, sans-serif' }}>
+      <div style={{ height: '100vh', background: '#070412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '20px', fontFamily: 'Plus Jakarta Sans, sans-serif', padding: '20px', textAlign: 'center' }}>
         <div style={{ fontSize: '56px' }}>🎓</div>
-        <h2 style={{ color: '#fff', fontSize: '24px', fontWeight: '700' }}>Class Ended</h2>
-        <button className="btn-primary" onClick={() => navigate({ to: '/' })}>Return to Dashboard</button>
+        <h2 style={{ color: '#fff', fontSize: '24px', fontWeight: '700' }}>Live Class Ended</h2>
+        <button className="btn-primary" onClick={() => navigate({ to: dashboardRoute })}>Return to Classes</button>
       </div>
     );
   }
 
   if (status === 'error') {
     return (
-      <div style={{ height: '100vh', background: '#070412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '20px', fontFamily: 'Plus Jakarta Sans, sans-serif' }}>
-        <div style={{ fontSize: '56px' }}>⚠️</div>
-        <h2 style={{ color: '#fff', fontSize: '24px', fontWeight: '700' }}>Connection Error</h2>
-        <button className="btn-primary" onClick={() => navigate({ to: '/' })}>Return to Dashboard</button>
+      <div style={{ height: '100vh', background: '#070412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '16px', fontFamily: 'Plus Jakarta Sans, sans-serif', padding: '24px', textAlign: 'center' }}>
+        <div style={{ fontSize: '48px' }}>⚠️</div>
+        <h2 style={{ color: '#fff', fontSize: '22px', fontWeight: '700', margin: 0 }}>Unable to Join Class</h2>
+        <p style={{ color: 'rgba(255,255,255,0.72)', fontSize: '14px', maxWidth: '440px', margin: 0 }}>
+          {roomError || 'Could not establish a connection to this live session.'}
+        </p>
+        <div style={{ display: 'flex', gap: '12px', marginTop: '8px' }}>
+          <button
+            className="btn-primary"
+            onClick={() => window.location.reload()}
+          >
+            Try Again
+          </button>
+          <button
+            onClick={() => navigate({ to: dashboardRoute })}
+            style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.2)', color: '#fff', borderRadius: '10px', padding: '10px 18px', cursor: 'pointer', fontFamily: 'inherit', fontSize: '14px', fontWeight: '600' }}
+          >
+            Back to Classes
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="meeting-layout animate-in">
-      {/* ── Row 1: Header — always rendered, always stable ── */}
+      {/* ── Row 1: Header ── */}
       <div className="meeting-header">
         <div className="meeting-header-left">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fff', flexShrink: 0 }}>
             <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: 'linear-gradient(135deg, #7C3AED, #A855F7)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 10l4.553-2.069A1 1 0 0121 8.82v6.362a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z" /></svg></div>
-            <span className="logo-text" style={{ fontWeight: '800', fontSize: '14px' }}>Axon Meeting</span>
+            <span className="logo-text" style={{ fontWeight: '800', fontSize: '14px' }}>Axon Live</span>
           </div>
           <div style={{ width: '1px', height: '20px', background: 'var(--border)', flexShrink: 0 }} />
           {displayRoomId && <div className="room-code-badge">{displayRoomId}</div>}
@@ -689,71 +731,91 @@ function LiveClassroomRoom() {
         </div>
       </div>
 
-      {/* ── Row 2: Content — LiveKitRoom wraps only the video area ── */}
+      {/* ── Row 2: LiveKit Room ── */}
       {lkToken ? (
         <LiveKitRoom
           serverUrl={LK_SERVER_URL}
           token={lkToken}
           connect={true}
-          audio={audioEnabled}
-          video={videoEnabled}
-          onDisconnected={handleEnd}
+          audio={false}
+          video={false}
+          screen={false}
+          onDisconnected={handleLkDisconnected}
+          onError={handleLkError}
+          onMediaDeviceFailure={handleMediaDeviceFailure}
           options={roomOptions}
           style={{ display: 'flex', minHeight: 0, overflow: 'hidden' }}
         >
-          {/* meeting-main fills the entire content row */}
+          {/* Ensures all active remote audio tracks (voice + shared audio) play smoothly even when camera is off */}
+          <RoomAudioRenderer />
+
           <div className="meeting-main animate-in" style={{ flex: 1, minHeight: 0 }}>
             <VideoGrid />
             {activePanel === 'chat' && <ChatPanel roomId={getRoomId()} />}
             {activePanel === 'participants' && <ParticipantsPanel localUser={user} roomId={getRoomId()} />}
             {activePanel === 'waiting' && isStaff && <WaitingPanel roomId={getRoomId()} />}
           </div>
-          {/* _MediaControllerSync: invisible, only wires LiveKit API into lkActionsRef */}
+
           <_MediaControllerSync
-            audioEnabled={audioEnabled}
-            videoEnabled={videoEnabled}
-            isScreenSharing={isScreenSharingState}
+            roomId={getRoomId()}
             isStaff={isStaff}
+            canSpeak={canSpeak}
+            canScreenShare={canScreenShare}
             onSyncActions={(actions) => { lkActionsRef.current = actions; }}
             onToggleAudio={setAudioEnabled}
             onToggleVideo={setVideoEnabled}
-            onToggleScreen={setIsScreenSharingState}
+            onToggleScreen={(active) => {
+              setIsScreenSharingState(active);
+              dispatch(setScreenSharing(active));
+            }}
+            onCanSpeakChange={setCanSpeak}
           />
         </LiveKitRoom>
       ) : (
-        /* Placeholder content while waiting for LK token */
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#030108', minHeight: 0 }}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
             <div style={{ width: '40px', height: '40px', border: '3px solid rgba(124,58,237,0.3)', borderTopColor: '#7C3AED', borderRadius: '50%', animation: 'spin 0.9s linear infinite' }} />
-            <span style={{ color: 'rgba(255,255,255,0.4)', fontSize: '14px', fontWeight: '600' }}>Connecting media…</span>
+            <span style={{ color: 'rgba(255,255,255,0.55)', fontSize: '14px', fontWeight: '600' }}>Connecting broadcast stream…</span>
           </div>
         </div>
       )}
 
-      {/* ── Row 3: Control bar — ALWAYS in the grid, never moves ── */}
+      {/* ── Row 3: Control bar ── */}
       <ControlBar
         audioEnabled={audioEnabled}
         videoEnabled={videoEnabled}
         isScreenSharing={isScreenSharingState}
-        onToggleAudio={() => lkActionsRef.current ? lkActionsRef.current.toggleAudio() : setAudioEnabled(p => !p)}
-        onToggleVideo={() => lkActionsRef.current ? lkActionsRef.current.toggleVideo() : setVideoEnabled(p => !p)}
-        onScreenShare={() => lkActionsRef.current ? lkActionsRef.current.toggleScreen() : setIsScreenSharingState(p => !p)}
+        canPublish={canSpeak}
+        canScreenShare={canScreenShare}
+        viewerCount={participants?.length || 0}
+        onToggleAudio={() => {
+          if (lkActionsRef.current) void lkActionsRef.current.toggleAudio();
+          else toast.info('Connecting media controls, please wait...');
+        }}
+        onToggleVideo={() => {
+          if (lkActionsRef.current) void lkActionsRef.current.toggleVideo();
+          else toast.info('Connecting media controls, please wait...');
+        }}
+        onScreenShare={() => {
+          if (lkActionsRef.current) void lkActionsRef.current.toggleScreen();
+          else toast.info('Connecting media controls, please wait...');
+        }}
         onRaiseHand={() => {
           const socket = getSocket();
-          const localHandRaised = raisedHands.some((h: any) => h.socketId === socket?.id);
+          const localHandRaised = raisedHands.some((h: any) => h.socketId === socket?.id || h.userId === user?.id);
           if (localHandRaised) {
             socket?.emit('lower-hand', { roomId: getRoomId(), targetSocketId: socket?.id });
           } else {
             socket?.emit('raise-hand', { roomId: getRoomId() });
           }
         }}
-        onEnd={handleEnd}
+        onEnd={handleControlEndClick}
         isStaff={isStaff}
       />
 
       {/* ── Join Request Toasts (staff) ── */}
       <div style={{ position: 'fixed', top: '72px', right: '20px', display: 'flex', flexDirection: 'column', gap: '10px', zIndex: 9999 }}>
-        {joinRequests.map(req => (
+        {joinRequests.map((req) => (
           <div key={req.id} className="request-popup animate-in">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <div style={{ width: '36px', height: '36px', borderRadius: '50%', background: 'linear-gradient(135deg,#7C3AED,#E879F9)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: '700', color: '#fff' }}>
@@ -770,7 +832,7 @@ function LiveClassroomRoom() {
         ))}
       </div>
 
-      {/* ── Leave Class Confirmation Modal ── */}
+      {/* ── Leave / End Class Confirmation Modal ── */}
       {showExitConfirm && (
         <div style={{
           position: 'fixed', inset: 0, zIndex: 99999,
@@ -779,41 +841,57 @@ function LiveClassroomRoom() {
         }}>
           <div className="animate-in" style={{
             background: '#130B29', border: '1px solid rgba(255, 74, 106, 0.4)',
-            borderRadius: '24px', padding: '28px 24px', maxWidth: '380px', width: '100%',
+            borderRadius: '24px', padding: '28px 24px', maxWidth: '400px', width: '100%',
             textAlign: 'center', boxShadow: '0 20px 50px rgba(0, 0, 0, 0.9)',
           }}>
-            <div style={{ fontSize: '42px', marginBottom: '12px' }}>⚠️</div>
+            <div style={{ fontSize: '40px', marginBottom: '10px' }}>⚠️</div>
             <h3 style={{ color: '#fff', fontSize: '19px', fontWeight: '700', margin: '0 0 8px', fontFamily: 'Plus Jakarta Sans, sans-serif' }}>
-              Leave Live Class?
+              {isStaff ? 'Leave or End Live Class?' : 'Leave Live Class?'}
             </h3>
-            <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: '13px', margin: '0 0 24px', lineHeight: 1.5, fontFamily: 'Plus Jakarta Sans, sans-serif' }}>
+            <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: '13px', margin: '0 0 22px', lineHeight: 1.5, fontFamily: 'Plus Jakarta Sans, sans-serif' }}>
               {isStaff
-                ? 'Are you sure you want to end or leave this live class for all participants?'
+                ? 'Choose "End Class for Everyone" to finish the session, or "Leave Only" if you want to step out briefly.'
                 : 'Are you sure you want to leave this class session?'}
             </p>
-            <div style={{ display: 'flex', gap: '12px' }}>
-              <button
-                onClick={() => setShowExitConfirm(false)}
-                style={{
-                  flex: 1, padding: '12px', borderRadius: '12px',
-                  background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)',
-                  color: '#fff', fontWeight: '600', fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit',
-                }}
-              >
-                Stay in Class
-              </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {isStaff && (
+                <button
+                  onClick={() => {
+                    setShowExitConfirm(false);
+                    handleEndClass();
+                  }}
+                  style={{
+                    width: '100%', padding: '12px', borderRadius: '12px',
+                    background: 'linear-gradient(135deg, #FF4A6A, #E11D48)', border: 'none',
+                    color: '#fff', fontWeight: '700', fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                >
+                  End Class for Everyone
+                </button>
+              )}
               <button
                 onClick={() => {
                   setShowExitConfirm(false);
-                  handleEnd();
+                  handleLeaveRoom();
                 }}
                 style={{
-                  flex: 1, padding: '12px', borderRadius: '12px',
-                  background: 'linear-gradient(135deg, #FF4A6A, #E11D48)', border: 'none',
+                  width: '100%', padding: '12px', borderRadius: '12px',
+                  background: isStaff ? 'rgba(255,255,255,0.1)' : 'linear-gradient(135deg, #FF4A6A, #E11D48)',
+                  border: isStaff ? '1px solid rgba(255,255,255,0.2)' : 'none',
                   color: '#fff', fontWeight: '700', fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit',
                 }}
               >
-                Yes, Leave
+                {isStaff ? 'Leave Room Only' : 'Yes, Leave Class'}
+              </button>
+              <button
+                onClick={() => setShowExitConfirm(false)}
+                style={{
+                  width: '100%', padding: '12px', borderRadius: '12px',
+                  background: 'transparent', border: '1px solid rgba(255,255,255,0.15)',
+                  color: 'rgba(255,255,255,0.8)', fontWeight: '600', fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit',
+                }}
+              >
+                Stay in Class
               </button>
             </div>
           </div>
@@ -824,191 +902,215 @@ function LiveClassroomRoom() {
 }
 
 /**
- * _MediaControllerSync — renders nothing visible.
- * Lives INSIDE <LiveKitRoom> to access useLocalParticipant().
- * Registers LiveKit API callbacks into lkActionsRef via onSyncActions so the
- * always-visible ControlBar in row 3 can call them.
+ * _MediaControllerSync — lives INSIDE <LiveKitRoom> to access LiveKit room/participant APIs cleanly.
+ * Uses LiveKit's localParticipant track flags as the single source of truth so UI and hardware stay in sync.
  */
 function _MediaControllerSync({
-  audioEnabled, videoEnabled, isScreenSharing, isStaff,
-  onSyncActions, onToggleAudio, onToggleVideo, onToggleScreen,
+  roomId,
+  isStaff,
+  canSpeak,
+  canScreenShare,
+  onSyncActions,
+  onToggleAudio,
+  onToggleVideo,
+  onToggleScreen,
+  onCanSpeakChange,
 }: {
-  audioEnabled: boolean;
-  videoEnabled: boolean;
-  isScreenSharing: boolean;
+  roomId: string;
   isStaff: boolean;
+  canSpeak: boolean;
+  canScreenShare: boolean;
   onSyncActions: (a: { toggleAudio: () => Promise<void>; toggleVideo: () => Promise<void>; toggleScreen: () => Promise<void> }) => void;
   onToggleAudio: (v: boolean) => void;
   onToggleVideo: (v: boolean) => void;
   onToggleScreen: (v: boolean) => void;
+  onCanSpeakChange: (v: boolean) => void;
 }) {
-  const { localParticipant } = useLocalParticipant();
+  const room = useRoomContext();
+  const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } = useLocalParticipant();
+  const autoMicAttemptedRef = useRef(false);
 
-  // Keep a stable ref to the current values so async handlers don't close over stale state
-  const stateRef = useRef({ audioEnabled, videoEnabled, isScreenSharing });
-  stateRef.current = { audioEnabled, videoEnabled, isScreenSharing };
-
-  // Periodic keep-alive track optimization while screen sharing is active
+  // Sync LiveKit participant states -> parent React state cleanly (one-way)
   useEffect(() => {
-    if (!isScreenSharing || !localParticipant) return;
+    onToggleAudio(Boolean(isMicrophoneEnabled));
+  }, [isMicrophoneEnabled, onToggleAudio]);
 
-    const optimizeTrack = () => {
-      try {
-        const pub = Array.from(localParticipant.trackPublications.values()).find(
-          (p: any) => p.source === 'screen_share' || p.trackName === 'screen'
-        );
-        if (pub?.track?.mediaStreamTrack) {
-          if (pub.track.mediaStreamTrack.contentHint !== 'detail') {
-            pub.track.mediaStreamTrack.contentHint = 'detail';
-          }
-        }
-        if (pub?.track?.sender) {
-          const params = pub.track.sender.getParameters();
-          if (params && params.degradationPreference !== 'maintain-resolution') {
-            params.degradationPreference = 'maintain-resolution';
-            pub.track.sender.setParameters(params).catch(() => {});
-          }
-        }
-      } catch (err) {
-        console.warn('[LK] Keepalive track optimization error:', err);
-      }
-    };
+  useEffect(() => {
+    onToggleVideo(Boolean(isCameraEnabled));
+  }, [isCameraEnabled, onToggleVideo]);
 
-    optimizeTrack();
-    const interval = setInterval(optimizeTrack, 8000);
-    return () => clearInterval(interval);
-  }, [isScreenSharing, localParticipant]);
+  useEffect(() => {
+    onToggleScreen(Boolean(isScreenShareEnabled));
+  }, [isScreenShareEnabled, onToggleScreen]);
 
-  // Synchronize visual state with the actual track states of localParticipant.
-  // This ensures the UI remains fully accurate if tracks are modified by the browser/native app,
-  // or when first joining.
+  // Listen to dynamic LiveKit permission updates (when host promotes/mutes a student speaker)
   useEffect(() => {
     if (!localParticipant) return;
-    
-    // Sync microphone state
-    if (audioEnabled !== localParticipant.isMicrophoneEnabled) {
-      onToggleAudio(localParticipant.isMicrophoneEnabled);
+    const handlePermissions = () => {
+      const canPub = localParticipant.permissions?.canPublish;
+      if (typeof canPub === 'boolean') {
+        onCanSpeakChange(Boolean(isStaff || canPub));
+        if (!canPub && !isStaff) {
+          localParticipant.setMicrophoneEnabled(false).catch(() => {});
+          localParticipant.setCameraEnabled(false).catch(() => {});
+        }
+      }
+    };
+    localParticipant.on(ParticipantEvent.ParticipantPermissionsChanged, handlePermissions);
+    return () => {
+      localParticipant.off(ParticipantEvent.ParticipantPermissionsChanged, handlePermissions);
+    };
+  }, [localParticipant, isStaff, onCanSpeakChange]);
+
+  // Auto-enable microphone once for staff on connect (gracefully ignored if no mic hardware/permission)
+  useEffect(() => {
+    if (!room || !localParticipant || !isStaff || autoMicAttemptedRef.current) return;
+    if (room.state !== ConnectionState.Connected) return;
+    autoMicAttemptedRef.current = true;
+    localParticipant.setMicrophoneEnabled(true).catch((err: any) => {
+      console.warn('[LK] Auto-mic skipped:', err?.message || err);
+    });
+  }, [room, room?.state, localParticipant, isStaff]);
+
+  // Keep shared screen crisp & listen for OS/browser "Stop sharing" click
+  useEffect(() => {
+    if (!localParticipant || !isScreenShareEnabled) return;
+    const pub = localParticipant.getTrackPublication(Track.Source.ScreenShare);
+    const mediaTrack = pub?.track?.mediaStreamTrack;
+    if (mediaTrack) {
+      try {
+        mediaTrack.contentHint = 'detail';
+      } catch {}
+      const onEnded = () => {
+        getSocket()?.emit('screen-share-stop', { roomId });
+        onToggleScreen(false);
+      };
+      mediaTrack.addEventListener('ended', onEnded, { once: true });
+      return () => mediaTrack.removeEventListener('ended', onEnded);
     }
-    // Sync camera state
-    if (videoEnabled !== localParticipant.isCameraEnabled) {
-      onToggleVideo(localParticipant.isCameraEnabled);
-    }
-    // Sync screen share state
-    const hasScreenShare = Array.from(localParticipant.trackPublications.values()).some(
-      (p: any) => p.source === 'screen_share' || p.trackName === 'screen'
-    );
-    if (isScreenSharing !== hasScreenShare) {
-      onToggleScreen(hasScreenShare);
-    }
-  }, [
-    localParticipant,
-    localParticipant.isMicrophoneEnabled,
-    localParticipant.isCameraEnabled,
-    localParticipant.trackPublications,
-    audioEnabled,
-    videoEnabled,
-    isScreenSharing,
-    onToggleAudio,
-    onToggleVideo,
-    onToggleScreen
-  ]);
+  }, [localParticipant, isScreenShareEnabled, roomId, onToggleScreen]);
 
   useEffect(() => {
+    const formatMediaError = (err: any, mediaName: string) => {
+      const name = err?.name || '';
+      const msg = err?.message || String(err || '');
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || /denied|permission/i.test(msg)) {
+        return `${mediaName} permission was denied. Please allow ${mediaName.toLowerCase()} access in your browser site permissions and try again.`;
+      }
+      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        return `No ${mediaName.toLowerCase()} device was found on your computer.`;
+      }
+      if (name === 'AbortError' || name === 'InvalidStateError') {
+        return `${mediaName} selection was cancelled or interrupted.`;
+      }
+      if (name === 'NotSupportedError') {
+        return `${mediaName} is not supported on this browser.`;
+      }
+      return msg || `Could not start ${mediaName.toLowerCase()}.`;
+    };
+
     onSyncActions({
       toggleAudio: async () => {
-        if (!localParticipant) {
-          console.warn('[LK] toggleAudio called but localParticipant is not ready.');
+        if (!localParticipant || room?.state !== ConnectionState.Connected) {
+          toast.info('Connecting to classroom audio, please try again in a second.');
           return;
         }
-        const next = !stateRef.current.audioEnabled;
+        if (!isStaff && !canSpeak) {
+          toast.info('Raise your hand first so the instructor can enable your microphone.');
+          return;
+        }
+        const next = !localParticipant.isMicrophoneEnabled;
         try {
           await localParticipant.setMicrophoneEnabled(next);
           onToggleAudio(next);
         } catch (e: any) {
-          console.error('[LK] failed to setMicrophoneEnabled:', e);
-          alert(`Failed to toggle microphone: ${e?.message || e}`);
-          // Force revert UI state to match actual track state
+          console.error('[LK] toggleAudio error:', e);
+          toast.error(formatMediaError(e, 'Microphone'));
           onToggleAudio(localParticipant.isMicrophoneEnabled);
         }
       },
+
       toggleVideo: async () => {
-        if (!localParticipant) {
-          console.warn('[LK] toggleVideo called but localParticipant is not ready.');
+        if (!localParticipant || room?.state !== ConnectionState.Connected) {
+          toast.info('Connecting to classroom stream, please try again in a second.');
           return;
         }
-        const next = !stateRef.current.videoEnabled;
+        if (!isStaff && !canSpeak) {
+          toast.info('Camera publishing is disabled for view-only mode.');
+          return;
+        }
+        const next = !localParticipant.isCameraEnabled;
         try {
           await localParticipant.setCameraEnabled(next);
           onToggleVideo(next);
         } catch (e: any) {
-          console.error('[LK] failed to setCameraEnabled:', e);
-          alert(`Failed to toggle camera: ${e?.message || e}`);
-          // Force revert UI state to match actual track state
+          console.error('[LK] toggleVideo error:', e);
+          toast.error(formatMediaError(e, 'Camera'));
           onToggleVideo(localParticipant.isCameraEnabled);
         }
       },
+
       toggleScreen: async () => {
-        const next = !stateRef.current.isScreenSharing;
-        
-        if (next && !isStaff) {
-          alert("Only instructors and administrators have permission to share screen.");
+        if (!isStaff) {
+          toast.error('Only instructors and administrators can share their screen.');
+          return;
+        }
+        if (!localParticipant || room?.state !== ConnectionState.Connected) {
+          toast.info('Still connecting to live classroom, please wait a moment and try again.');
           return;
         }
 
-        if (!localParticipant) {
-          console.warn('[LK] toggleScreen called but localParticipant is not ready.');
+        const currentlySharing = localParticipant.isScreenShareEnabled;
+        if (currentlySharing) {
+          try {
+            await localParticipant.setScreenShareEnabled(false);
+            getSocket()?.emit('screen-share-stop', { roomId });
+            onToggleScreen(false);
+            toast.info('Screen sharing stopped.');
+          } catch (e: any) {
+            console.warn('[LK] stop screen error:', e);
+          }
+          return;
+        }
+
+        if (!canScreenShare) {
+          toast.error('Screen sharing is not supported in this mobile browser. Please share from Windows/Mac Chrome, Edge, or Firefox, or the Axon Android app.');
           return;
         }
 
         try {
-          if (next) {
+          try {
+            await localParticipant.setScreenShareEnabled(true, {
+              audio: true,
+              contentHint: 'detail',
+              resolution: { width: 1920, height: 1080, frameRate: 30 },
+            });
+          } catch (firstErr: any) {
+            // If user explicitly denied/cancelled, do NOT open a second screen-picker dialog!
+            const errName = firstErr?.name || '';
+            const errMsg = firstErr?.message || '';
+            if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || /denied|permission/i.test(errMsg)) {
+              throw firstErr;
+            }
+            // Fallback without system audio (e.g. Firefox or specific Windows window captures)
             await localParticipant.setScreenShareEnabled(true, {
               audio: false,
-              resolution: {
-                width: 1920,
-                height: 1080,
-                frameRate: 15,
-              },
+              contentHint: 'detail',
+              resolution: { width: 1920, height: 1080, frameRate: 30 },
             });
-
-            // Set contentHint to 'detail' on screen share mediaStreamTrack for razor-sharp text clarity
-            // and maintain-resolution degradationPreference for sustained PDF text quality.
-            setTimeout(() => {
-              try {
-                const pub = Array.from(localParticipant.trackPublications.values()).find(
-                  (p: any) => p.source === 'screen_share' || p.trackName === 'screen'
-                );
-                if (pub?.track?.mediaStreamTrack) {
-                  pub.track.mediaStreamTrack.contentHint = 'detail';
-                }
-                if (pub?.track?.sender) {
-                  const params = pub.track.sender.getParameters();
-                  if (params) {
-                    params.degradationPreference = 'maintain-resolution';
-                    pub.track.sender.setParameters(params).catch(() => {});
-                  }
-                }
-              } catch (err) {
-                console.warn('[LK] Could not set contentHint detail:', err);
-              }
-            }, 300);
-          } else {
-            await localParticipant.setScreenShareEnabled(false);
           }
-          onToggleScreen(next);
+
+          getSocket()?.emit('screen-share-start', { roomId });
+          onToggleScreen(true);
+          toast.success('Screen sharing started — visible to all students.');
         } catch (e: any) {
-          console.warn('[LK] screen', e);
-          alert("Could not start screen sharing: " + (e?.message || String(e)));
-          // Force revert UI state to match actual screen share track status
-          const hasScreenShare = Array.from(localParticipant.trackPublications.values()).some(
-            (p: any) => p.source === 'screen_share' || p.trackName === 'screen'
-          );
-          onToggleScreen(hasScreenShare);
+          console.warn('[LK] start screen error:', e);
+          toast.error(formatMediaError(e, 'Screen Share'));
+          onToggleScreen(Boolean(localParticipant.isScreenShareEnabled));
         }
       },
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localParticipant]);
+  }, [localParticipant, room, room?.state, isStaff, canSpeak, canScreenShare, roomId, onSyncActions, onToggleAudio, onToggleVideo, onToggleScreen]);
 
-  return null; // renders nothing — ControlBar lives in row 3 of the grid
+  return null;
 }

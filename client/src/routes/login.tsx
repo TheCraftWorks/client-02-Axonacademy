@@ -1,11 +1,24 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Stethoscope, ArrowRight, Eye, EyeOff, AlertTriangle, Copy, Check, Wifi, WifiOff, Smartphone, Globe, RefreshCw, RotateCcw } from "lucide-react";
 import { useState, useEffect } from "react";
-import { classroomStore, type User } from "@/lib/classroomStore";
+import { classroomStore, useClassroomStore, type User } from "@/lib/classroomStore";
 import { loginUser, forgotPassword, resetPassword } from "@/lib/api";
 import { toast } from "sonner";
 
-export const Route = createFileRoute("/login")({ component: Login });
+export const Route = createFileRoute("/login")({
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
+    typeof search.redirect === "string" ? { redirect: search.redirect } : {},
+  component: Login,
+});
+
+function getSafeRedirectTarget(raw?: string): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/login")) {
+    return null;
+  }
+  return trimmed;
+}
 
 interface AppEnvInfo {
   version: string;
@@ -24,6 +37,9 @@ interface DiagnosticDetail {
 
 function Login() {
   const navigate = useNavigate();
+  const { redirect: rawRedirect } = Route.useSearch();
+  const safeRedirect = getSafeRedirectTarget(rawRedirect);
+  const { currentUser, authReady } = useClassroomStore();
   const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -38,12 +54,21 @@ function Login() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
+  useEffect(() => {
+    if (!authReady || !currentUser || isSubmitting) return;
+    if (safeRedirect) {
+      navigate({ href: safeRedirect } as any);
+      return;
+    }
+    navigate({ to: currentUser.role === "student" ? "/student/dashboard" : "/admin/dashboard" });
+  }, [authReady, currentUser, safeRedirect, navigate, isSubmitting]);
+
   const [envInfo, setEnvInfo] = useState<AppEnvInfo>({
     version: "v1.0.10",
     isCapacitor: false,
     androidVersion: "",
     webViewVersion: "",
-    isOnline: typeof navigator !== "undefined" ? navigator.onLine : true,
+    isOnline: true,
     apiEndpoint: import.meta.env.VITE_API_URL || "https://api1.axonmedacademy.com/api/v1",
   });
 
@@ -245,8 +270,12 @@ Timestamp: ${new Date().toLocaleString()}
         }
       }
 
-      classroomStore.setState(() => ({ currentUser, accessToken }));
-      navigate({ to: role === "student" ? "/student/dashboard" : "/admin/dashboard" });
+      classroomStore.setState(() => ({ currentUser, accessToken, authReady: true }));
+      if (safeRedirect) {
+        navigate({ href: safeRedirect } as any);
+      } else {
+        navigate({ to: role === "student" ? "/student/dashboard" : "/admin/dashboard" });
+      }
     } catch (err) {
       const diag = analyzeError(err);
       setDiagnostic(diag);

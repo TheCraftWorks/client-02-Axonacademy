@@ -1,5 +1,5 @@
 import { useSelector } from 'react-redux';
-import { useTracks } from '@livekit/components-react';
+import { useTracks, useRemoteParticipants, useLocalParticipant } from '@livekit/components-react';
 import { Track } from 'livekit-client';
 import VideoTile from './VideoTile';
 import { useState, useEffect, useRef } from 'react';
@@ -154,22 +154,41 @@ export default function VideoGrid() {
     );
   };
 
-  // Track reference list (cameras + screens)
-  const cameraTracks = useTracks([{ source: Track.Source.Camera, withPlaceholder: true }]);
+  const parseRoleFromParticipant = (lkParticipant) => {
+    if (!lkParticipant) return 'student';
+    if (lkParticipant.isLocal) return currentUser?.role || 'student';
+    try {
+      if (lkParticipant.metadata) {
+        const meta = JSON.parse(lkParticipant.metadata);
+        if (meta?.role) return meta.role;
+      }
+    } catch (_) {}
+    return (
+      participants.find(p => p.userId === lkParticipant.identity || p.name === lkParticipant.name)?.role ||
+      'student'
+    );
+  };
+
+  // Track reference list — withPlaceholder: false prevents rendering 200+ empty viewer tiles in broadcast mode
+  const cameraTracks = useTracks([{ source: Track.Source.Camera, withPlaceholder: false }]);
   const screenTracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
   const micTracks    = useTracks([{ source: Track.Source.Microphone, withPlaceholder: false }]);
+  const remoteParticipants = useRemoteParticipants();
+  const { localParticipant } = useLocalParticipant();
 
   const micByIdentity = Object.fromEntries(micTracks.map(t => [t.participant.identity, t]));
 
-  // Build tile list: screen shares first, then cameras
+  // Build tile list: screen shares first, then active cameras
   const allTiles = [];
 
   screenTracks.forEach(t => {
     allTiles.push({
       id: t.participant.identity + '_screen',
+      identity: t.participant.identity,
+      role: parseRoleFromParticipant(t.participant),
       trackRef: t,
       audioTrackRef: undefined,
-      name: `${t.participant.name || t.participant.identity}'s Screen`,
+      name: `${t.participant.name || 'Instructor'}'s Screen`,
       isLocal: t.participant.isLocal,
       isScreen: true,
       audio: false,
@@ -181,6 +200,8 @@ export default function VideoGrid() {
     const identity = t.participant.identity;
     allTiles.push({
       id: identity,
+      identity,
+      role: parseRoleFromParticipant(t.participant),
       trackRef: t,
       audioTrackRef: micByIdentity[identity],
       name: t.participant.name || identity,
@@ -192,16 +213,67 @@ export default function VideoGrid() {
   });
 
   const total = allTiles.length;
-  if (total === 0) return <div style={{ flex: 1, background: '#030108' }} />;
+  const totalOnline = remoteParticipants.length + (localParticipant ? 1 : 0);
 
-  // ── Determine default focus ─────────────────────────────────────────────────
+  if (total === 0) {
+    const activeAudio = micTracks.find(t => !t.participant.isLocal) || micTracks[0];
+    const speakerName = activeAudio?.participant?.name || 'Instructor';
+    return (
+      <div style={{
+        flex: 1,
+        width: '100%',
+        height: '100%',
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '14px',
+        padding: '24px',
+        background: 'radial-gradient(circle at center, #140b29 0%, #030108 100%)',
+        color: '#fff',
+        textAlign: 'center',
+      }}>
+        <div style={{
+          width: '72px',
+          height: '72px',
+          borderRadius: '50%',
+          background: activeAudio ? 'rgba(124,58,237,0.28)' : 'rgba(255,255,255,0.06)',
+          border: activeAudio ? '2px solid #A855F7' : '1px solid rgba(255,255,255,0.14)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '26px',
+          fontWeight: '700',
+        }}>
+          {speakerName.charAt(0).toUpperCase()}
+        </div>
+        <div>
+          <h3 style={{ margin: '0 0 6px 0', fontSize: '18px', fontWeight: '700' }}>
+            {activeAudio ? `${speakerName} is speaking` : 'Live Class Connected'}
+          </h3>
+          <p style={{ margin: 0, fontSize: '13px', color: 'rgba(255,255,255,0.6)' }}>
+            {activeAudio
+              ? 'Camera and screen share are currently off — audio is live.'
+              : 'Waiting for instructor to turn on camera or share screen...'}
+          </p>
+        </div>
+        <span style={{
+          fontSize: '12px',
+          color: 'rgba(255,255,255,0.7)',
+          background: 'rgba(255,255,255,0.08)',
+          padding: '5px 12px',
+          borderRadius: '999px',
+        }}>
+          {totalOnline} {totalOnline === 1 ? 'participant' : 'participants'} in room
+        </span>
+      </div>
+    );
+  }
+
+  // ── Determine default focus (Screen share > Staff camera > First tile) ─────
   const screenTile = allTiles.find(t => t.isScreen);
-  const staffTile  = allTiles.find(tile => {
-    const role = tile.isLocal
-      ? (currentUser?.role || 'student')
-      : (participants.find(p => p.name === tile.name)?.role || 'student');
-    return ['staff', 'admin', 'superadmin'].includes(role);
-  });
+  const staffTile  = allTiles.find(tile => ['staff', 'admin', 'superadmin', 'faculty'].includes(tile.role));
   const defaultFocusedId = screenTile?.id ?? staffTile?.id ?? allTiles[0]?.id;
   const activeFocusedId  = (focusedTileId && allTiles.some(t => t.id === focusedTileId))
     ? focusedTileId
@@ -211,18 +283,18 @@ export default function VideoGrid() {
   const handleThumbClick = (tileId) => {
     setFocusedTileId(tileId);
     setStripVisible(true);
-    // Scroll clicked thumb into view
     if (stripRef.current) {
       const el = stripRef.current.querySelector(`[data-tile-id="${tileId}"]`);
       el?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
     }
   };
 
-  // ── Single participant — no strip needed ────────────────────────────────────
+  // ── Single video/screen tile — fill stage cleanly on PC & mobile ────────────
   if (total === 1) {
     return (
-      <div style={{ flex: 1, minHeight: 0 }}>
+      <div style={{ flex: 1, minHeight: 0, width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
         <VideoTile
+          key={allTiles[0].id}
           trackRef={allTiles[0].trackRef}
           audioTrackRef={allTiles[0].audioTrackRef}
           name={allTiles[0].name}
@@ -236,7 +308,7 @@ export default function VideoGrid() {
     );
   }
 
-  // ── Multi-participant: Google Meet–style spotlight + thumbnail strip ─────────
+  // ── Multi-tile: spotlight + thumbnail strip ─────────────────────────────────
   const mainTile   = allTiles.find(t => t.id === activeFocusedId) || allTiles[0];
 
   return (
@@ -245,10 +317,12 @@ export default function VideoGrid() {
       {/* ── Main (spotlight) view ───────────────────────────────────────────── */}
       <div style={S.mainWrapper}>
         <VideoTile
+          key={mainTile.id}
           trackRef={mainTile.trackRef}
           audioTrackRef={mainTile.audioTrackRef}
           name={mainTile.name}
           isLocal={mainTile.isLocal}
+          audioEnabled={mainTile.audio}
           videoEnabled={mainTile.video}
           isScreenShare={mainTile.isScreen}
           isHandRaised={checkHandRaised(mainTile)}

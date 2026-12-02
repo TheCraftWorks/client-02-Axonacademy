@@ -87,29 +87,29 @@ export default function VideoTile({
         />
       )}
 
-      {/* Local Screen Share Placeholder */}
+      {/* Local Screen Share Banner (with optional preview toggle) */}
       {showVideo && trackRef && isLocal && isScreenShare && (
         <div style={{
-          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px',
-          width: '100%', height: '100%', justifyContent: 'center',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px',
+          width: '100%', height: '100%', justifyContent: 'center', padding: '16px',
           background: 'linear-gradient(135deg, #0F0820 0%, #1A0D3A 100%)',
-          position: 'absolute', inset: 0,
+          position: 'absolute', inset: 0, zIndex: 3,
         }}>
           <div style={{
-            width: '64px', height: '64px', borderRadius: '50%',
-            background: 'rgba(124,58,237,0.2)',
+            width: '56px', height: '56px', borderRadius: '50%',
+            background: 'rgba(124,58,237,0.22)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             color: '#A855F7',
           }}>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
               <line x1="8" y1="21" x2="16" y2="21"/>
               <line x1="12" y1="17" x2="12" y2="21"/>
             </svg>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <h3 style={{ color: 'white', margin: '0 0 8px 0', fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '18px' }}>You are presenting</h3>
-            <p style={{ color: 'rgba(255,255,255,0.6)', margin: 0, fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '14px' }}>Everyone can see your screen</p>
+            <h3 style={{ color: 'white', margin: '0 0 6px 0', fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '18px' }}>You are presenting your screen</h3>
+            <p style={{ color: 'rgba(255,255,255,0.65)', margin: 0, fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '13px' }}>Students can now see your shared screen in real time</p>
           </div>
         </div>
       )}
@@ -184,37 +184,31 @@ export default function VideoTile({
         )}
       </div>
 
-      {/* Screen share overlay: fullscreen button */}
-      {showVideo && isScreenShare && (
-        <div
-          style={{
-            position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(0,0,0,0.4)', opacity: 0, transition: 'opacity 0.2s',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', zIndex: 10,
+      {/* Screen share fullscreen button — top-right corner so touch/Android users can tap too */}
+      {showVideo && isScreenShare && !isLocal && (
+        <button
+          type="button"
+          onClick={() => {
+            if (videoHolderRef.current) {
+              if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+              else videoHolderRef.current.requestFullscreen().catch(() => {});
+            }
           }}
-          onMouseEnter={(e) => e.currentTarget.style.opacity = 1}
-          onMouseLeave={(e) => e.currentTarget.style.opacity = 0}
+          title="Toggle Full Screen"
+          style={{
+            position: 'absolute', top: '8px', right: '8px',
+            background: 'rgba(0,0,0,0.68)', color: 'white',
+            border: '1px solid rgba(255,255,255,0.2)',
+            padding: '6px 10px', borderRadius: '8px', cursor: 'pointer',
+            fontWeight: '600', fontSize: '12px', backdropFilter: 'blur(4px)',
+            zIndex: 12, display: 'flex', alignItems: 'center', gap: '6px',
+          }}
         >
-          <button
-            onClick={() => {
-              if (videoHolderRef.current) {
-                if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-                else videoHolderRef.current.requestFullscreen().catch(() => {});
-              }
-            }}
-            style={{
-              background: 'rgba(124,58,237,0.85)', color: 'white', border: 'none',
-              padding: '10px 16px', borderRadius: '8px', cursor: 'pointer',
-              fontWeight: '600', fontSize: '13px', backdropFilter: 'blur(4px)',
-              pointerEvents: 'auto', display: 'flex', alignItems: 'center', gap: '8px',
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/>
-            </svg>
-            Full Screen
-          </button>
-        </div>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/>
+          </svg>
+          Full Screen
+        </button>
       )}
 
       {isScreenShare && (

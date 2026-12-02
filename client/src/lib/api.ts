@@ -199,6 +199,8 @@ function normalizeBackendClassroom(raw: any) {
         status: normalizeMeetingStatus(m.status),
         attendees: Array.isArray(m.attendees) ? m.attendees.map((a: any) => String(a.student?._id || a.student || a)) : [],
         roomId: m.roomId || m._id || m.id || '',
+        meetingLink: m.meetingLink || (m.roomId ? `/live/${m.roomId}` : ''),
+        joinUrl: m.joinUrl || '',
         webexLink: m.webexLink || '',
         webexPassword: m.webexPassword || '',
       }))

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { closePanel, removeRaisedHand } from '../../store/slices/meetingSlice';
 import { getSocket } from '../../services/socket';
@@ -21,10 +22,37 @@ export default function ParticipantsPanel({ localUser, roomId }) {
     { socketId: 'local', name: localUser?.name || 'You', role: localUser?.role, isLocal: true, audio: true, video: true },
     ...filteredRemote,
   ];
-  const isStaff = localUser?.role === 'staff';
+  const isStaff = ['staff', 'admin', 'superadmin', 'faculty'].includes(localUser?.role);
+
+  const [speakerMap, setSpeakerMap] = useState({});
 
   const kickParticipant = (socketId) => {
     getSocket()?.emit('kick-participant', { roomId, targetSocketId: socketId });
+  };
+
+  const toggleSpeakerPermission = async (targetUserId, socketId) => {
+    if (!targetUserId) return;
+    const nextAllow = !speakerMap[targetUserId];
+    try {
+      const apiBase = import.meta.env.VITE_API_URL || 'https://api1.axonmedacademy.com/api/v1';
+      const token = typeof window !== 'undefined' ? window.localStorage.getItem('axon_access_token') : null;
+      const res = await fetch(`${apiBase}/livekit/speaker-permission`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ room: roomId, identity: targetUserId, canPublish: nextAllow }),
+      });
+      if (res.ok) {
+        setSpeakerMap(prev => ({ ...prev, [targetUserId]: nextAllow }));
+        getSocket()?.emit('speaker-permission', { roomId, targetUserId, canPublish: nextAllow });
+        if (nextAllow && socketId) {
+          getSocket()?.emit('lower-hand', { roomId, targetSocketId: socketId });
+        }
+      }
+    } catch (_) {}
   };
 
   const lowerHand = (socketId) => {
@@ -65,7 +93,22 @@ export default function ParticipantsPanel({ localUser, roomId }) {
                   <p style={{ color: 'var(--yellow)', fontWeight: '700', fontSize: '14px', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.name}</p>
                   <p style={{ color: 'rgba(255,181,71,0.6)', fontSize: '11px', margin: '2px 0 0' }}>Raised their hand</p>
                 </div>
-                {/* Staff can lower a student's hand */}
+                {/* Staff can let a student speak or lower hand */}
+                {h.userId && (
+                  <button
+                    onClick={() => toggleSpeakerPermission(h.userId, h.socketId)}
+                    title={speakerMap[h.userId] ? 'Mute speaker permission' : 'Allow student to speak'}
+                    style={{
+                      background: speakerMap[h.userId] ? 'rgba(255,74,106,0.18)' : 'rgba(132,204,22,0.2)',
+                      border: speakerMap[h.userId] ? '1px solid rgba(255,74,106,0.35)' : '1px solid rgba(132,204,22,0.4)',
+                      borderRadius: '6px', padding: '4px 8px',
+                      color: speakerMap[h.userId] ? '#FF8096' : '#BEF264',
+                      fontSize: '11px', fontWeight: '600', cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit',
+                    }}
+                  >
+                    {speakerMap[h.userId] ? 'Mute' : 'Allow Mic'}
+                  </button>
+                )}
                 <button onClick={() => lowerHand(h.socketId)} title="Lower hand"
                   style={{ background: 'rgba(255,181,71,0.15)', border: '1px solid rgba(255,181,71,0.3)', borderRadius: '6px', padding: '4px 8px', color: 'var(--yellow)', fontSize: '11px', fontWeight: '600', cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit' }}>
                   Lower
@@ -76,8 +119,8 @@ export default function ParticipantsPanel({ localUser, roomId }) {
           </div>
         )}
 
-        {/* ── Participant list ─────────────────────────────────────────────── */}
-        {all.map(p => {
+        {/* ── Participant list (capped DOM slice for 200+ scalability) ────── */}
+        {all.slice(0, 80).map(p => {
           const hasRaisedHand = raisedHands.some(h => h.socketId === p.socketId);
           return (
             <div key={p.socketId} style={{

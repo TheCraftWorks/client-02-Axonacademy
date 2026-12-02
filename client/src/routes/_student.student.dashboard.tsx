@@ -608,6 +608,19 @@ function Dashboard() {
                       {' '}· {new Date(e.scheduledAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}
                     </div>
                   </div>
+                  {(e.roomId || e.id) && (
+                    <Link
+                      to="/live/$roomId"
+                      params={{ roomId: String(e.roomId || e.id) }}
+                      className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                        e.status === 'live'
+                          ? 'bg-red-600 text-white hover:bg-red-700'
+                          : 'bg-[#0B1F3A] text-white hover:bg-[#14335e]'
+                      }`}
+                    >
+                      {e.status === 'live' ? 'Join Live' : 'Join'}
+                    </Link>
+                  )}
                 </li>
               )) : (
                 <li className="text-xs text-muted-foreground py-4 text-center">No upcoming classes.</li>

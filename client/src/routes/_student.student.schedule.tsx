@@ -99,13 +99,14 @@ function Schedule() {
                   {m.status}
                 </span>
                 {m.status === "live" && (
-                  <a
-                    href={`/live/${m.roomId || m.id}`}
+                  <Link
+                    to="/live/$roomId"
+                    params={{ roomId: String(m.roomId || m.id) }}
                     className="rounded-full text-white text-xs font-bold px-4 py-2 animate-pulse inline-flex"
                     style={{ background: '#EF4444' }}
                   >
                     Join Now
-                  </a>
+                  </Link>
                 )}
               </div>
             </div>
