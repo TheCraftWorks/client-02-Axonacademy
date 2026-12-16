@@ -18,6 +18,26 @@ const { storage } = require('../config/cloudinary');
 
 const upload = multer({ storage });
 
+// Public read cache (60s TTL) + browser/CDN stale-while-revalidate headers
+const publicCache = new Map();
+const PUBLIC_CACHE_TTL_MS = 60 * 1000;
+function clearPublicCache() {
+  publicCache.clear();
+}
+function getPublicCached(key) {
+  const entry = publicCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > PUBLIC_CACHE_TTL_MS) {
+    publicCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+function setPublicCached(key, data) {
+  publicCache.set(key, { data, ts: Date.now() });
+}
+router.clearPublicCache = clearPublicCache;
+
 // GET /app-version → Latest APK Version & GitHub Download Information for automatic in-app update prompts
 router.get('/app-version', (req, res) => {
   res.json({
@@ -42,8 +62,13 @@ router.get('/programs/:slug', (req, res) => {
 // GET /faculty → Faculty directory
 router.get('/faculty', async (req, res, next) => {
   try {
-    const facultyList = await FacultyMember.find().sort({ createdAt: 1 });
-    res.json({ success: true, facultyList });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = getPublicCached('faculty');
+    if (cached) return res.json(cached);
+    const facultyList = await FacultyMember.find().sort({ createdAt: 1 }).lean();
+    const payload = { success: true, facultyList };
+    setPublicCached('faculty', payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -52,8 +77,13 @@ router.get('/faculty', async (req, res, next) => {
 // GET /testimonials → Student testimonials
 router.get('/testimonials', async (req, res, next) => {
   try {
-    const testimonials = await Testimonial.find().sort({ createdAt: -1 });
-    res.json({ success: true, testimonials });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = getPublicCached('testimonials');
+    if (cached) return res.json(cached);
+    const testimonials = await Testimonial.find().sort({ createdAt: -1 }).lean();
+    const payload = { success: true, testimonials };
+    setPublicCached('testimonials', payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -86,6 +116,7 @@ router.post('/testimonials', upload.single('image'), async (req, res, next) => {
       image,
       imagePublicId
     });
+    clearPublicCache();
     res.status(201).json({ success: true, message: 'Feedback submitted successfully', testimonial });
   } catch (error) {
     next(error);
@@ -95,8 +126,13 @@ router.post('/testimonials', upload.single('image'), async (req, res, next) => {
 // GET /review-videos → Student video reviews
 router.get('/review-videos', async (req, res, next) => {
   try {
-    const videos = await ReviewVideo.find().sort({ createdAt: -1 });
-    res.json({ success: true, videos });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = getPublicCached('review-videos');
+    if (cached) return res.json(cached);
+    const videos = await ReviewVideo.find().sort({ createdAt: -1 }).lean();
+    const payload = { success: true, videos };
+    setPublicCached('review-videos', payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -217,9 +253,16 @@ router.get('/certificate/verify/:no', (req, res) => {
 // GET /about → Get about details & milestones
 router.get('/about', async (req, res, next) => {
   try {
-    const about = await AboutDetail.findOne() || { mission: '', vision: '', values: '' };
-    const milestones = await Milestone.find().sort({ year: 1 });
-    res.json({ success: true, about, milestones });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = getPublicCached('about');
+    if (cached) return res.json(cached);
+    const [aboutDoc, milestones] = await Promise.all([
+      AboutDetail.findOne().lean(),
+      Milestone.find().sort({ year: 1 }).lean(),
+    ]);
+    const payload = { success: true, about: aboutDoc || { mission: '', vision: '', values: '' }, milestones };
+    setPublicCached('about', payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -228,9 +271,16 @@ router.get('/about', async (req, res, next) => {
 // GET /placements → Get placements (partners & stories)
 router.get('/placements', async (req, res, next) => {
   try {
-    const partners = await HospitalPartner.find().sort({ name: 1 });
-    const stories = await PlacementStory.find().sort({ createdAt: -1 });
-    res.json({ success: true, partners, stories });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = getPublicCached('placements');
+    if (cached) return res.json(cached);
+    const [partners, stories] = await Promise.all([
+      HospitalPartner.find().sort({ name: 1 }).lean(),
+      PlacementStory.find().sort({ createdAt: -1 }).lean(),
+    ]);
+    const payload = { success: true, partners, stories };
+    setPublicCached('placements', payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -239,8 +289,13 @@ router.get('/placements', async (req, res, next) => {
 // GET /blogs → Get all blog posts
 router.get('/blogs', async (req, res, next) => {
   try {
-    const blogs = await BlogPost.find().sort({ createdAt: -1 });
-    res.json({ success: true, blogs });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = getPublicCached('blogs');
+    if (cached) return res.json(cached);
+    const blogs = await BlogPost.find().sort({ createdAt: -1 }).lean();
+    const payload = { success: true, blogs };
+    setPublicCached('blogs', payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -261,7 +316,10 @@ const defaultContactDetails = {
 
 router.get('/contact-details', async (req, res, next) => {
   try {
-    let contactDetails = await ContactDetail.findOne();
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = getPublicCached('contact-details');
+    if (cached) return res.json(cached);
+    let contactDetails = await ContactDetail.findOne().lean();
     if (!contactDetails) {
       contactDetails = {
         address: "Plot 21, Medical Campus, Hosur Road, Bengaluru — 560001",
@@ -270,7 +328,9 @@ router.get('/contact-details', async (req, res, next) => {
         hours: "Monday – Saturday, 9 AM to 8 PM"
       };
     }
-    res.json({ success: true, contactDetails });
+    const payload = { success: true, contactDetails };
+    setPublicCached('contact-details', payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }

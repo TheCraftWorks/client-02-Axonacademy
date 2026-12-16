@@ -40,7 +40,7 @@ const protect = async (req, res, next) => {
         const sess = await Session.findOne({
           tokenHash,
           expiresAt: { $gt: new Date() }
-        }).populate('user');
+        }).populate({ path: 'user', select: '-refreshTokens -otp -otpExpiry -fcmTokens' }).lean();
         if (sess && sess.user) {
           req.user = sess.user;
           return next();
@@ -85,8 +85,10 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Check if user still exists
-    const currentUser = await User.findById(decoded.id);
+    // Check if user still exists (lean + minimal fields for fast per-request auth)
+    const currentUser = await User.findById(decoded.id)
+      .select('-refreshTokens -otp -otpExpiry -fcmTokens')
+      .lean();
     if (!currentUser) {
       return res.status(401).json({
         success: false,

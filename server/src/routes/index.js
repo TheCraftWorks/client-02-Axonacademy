@@ -29,6 +29,7 @@ const quizRoutes = require('./quizzes');
 const classroomRecordingRoutes = require('./classroomRecordings');
 const messageRoutes = require('./messageRoutes');
 const livekitRoutes = require('./livekitRoutes');
+const gameRoutes = require('./games');
 
 // Mount routes
 router.use('/auth', authRoutes);
@@ -58,6 +59,7 @@ router.use('/requests', studentRequestRoutes);
 router.use('/quizzes', quizRoutes);
 router.use('/messages', messageRoutes);
 router.use('/livekit', livekitRoutes);
+router.use('/games', gameRoutes);
 
 module.exports = router;
 

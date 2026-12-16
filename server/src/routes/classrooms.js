@@ -1062,7 +1062,7 @@ router.get('/my', protect, async (req, res, next) => {
       }
     });
 
-    await manualPopulate(classrooms, 'students.student', 'fullName email phone avatar role isVerified isActive');
+    res.setHeader('Cache-Control', 'private, no-store');
     const result = { success: true, classrooms: await attachClassroomDetails(classrooms, { studentId: req.user._id, isList: true }) };
     setCachedData(cacheKey, result);
     res.json(result);
@@ -1107,8 +1107,7 @@ router.get('/:id', protect, async (req, res, next) => {
       );
     }
 
-    await manualPopulate(classroom, 'students.student', 'fullName email phone avatar role isVerified isActive');
-
+    res.setHeader('Cache-Control', 'private, no-store');
     const result = {
       success: true,
       classroom: await attachClassroomDetails(classroom, isStudent ? { studentId: req.user._id, isStaff: false } : { isStaff: true })
@@ -1326,7 +1325,7 @@ router.get('/', async (req, res, next) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    await manualPopulate(classrooms, 'students.student', 'fullName email phone avatar role isVerified isActive');
+    res.setHeader('Cache-Control', 'private, no-store');
     const result = { success: true, classrooms: await attachClassroomDetails(classrooms, { isList: true }) };
     setCachedData(cacheKey, result);
     res.json(result);
@@ -1557,6 +1556,38 @@ router.post('/:id/announcements', protect, restrictTo('admin', 'superadmin', 'fa
       folder: targetFolderId,
       attachments: attachments || []
     });
+
+    // Auto-trigger non-blocking background PDF question extraction (pending_review) when GEMINI_API_KEY is available
+    if (classroom.program && process.env.GEMINI_API_KEY && Array.isArray(attachments) && attachments.length > 0) {
+      setImmediate(async () => {
+        try {
+          const GamePdfExtraction = require('../models/game/GamePdfExtraction');
+          const { executePdfExtractionJob } = require('../services/game/pdfAiService');
+          for (const att of attachments) {
+            const name = att?.name || finalContent || '';
+            const url = att?.url || '';
+            const isPdf = att?.type === 'pdf' || name.toLowerCase().endsWith('.pdf') || url.toLowerCase().includes('.pdf');
+            if (!isPdf || (!att?.cloudflareKey && !url)) continue;
+            const job = await GamePdfExtraction.create({
+              sourceType: 'classroom_announcement',
+              program: classroom.program,
+              classroom: classroom._id,
+              announcementId: announcement._id,
+              documentTitle: name || finalContent,
+              documentUrl: url,
+              cloudflareKey: att?.cloudflareKey || '',
+              status: 'queued',
+              startedBy: req.user._id,
+            });
+            await executePdfExtractionJob(job._id).catch((err) => {
+              console.warn('[Auto PDF Game Extraction] Failed cleanly:', job._id, err.message);
+            });
+          }
+        } catch (bgErr) {
+          console.warn('[Auto PDF Game Extraction] Enqueue error:', bgErr.message);
+        }
+      });
+    }
 
     // Update totalAnnouncements stat
     await Classroom.findByIdAndUpdate(req.params.id, {

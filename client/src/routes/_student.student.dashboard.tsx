@@ -10,6 +10,8 @@ import { useQuery } from "@tanstack/react-query";
 import { getMyMeetings, getMyNotifications, getDetailedProgress, getQuizLeaderboard, resolveAttachmentUrl, type PortalNotification } from "@/lib/api";
 import ProgressStats from "@/components/portal/ProgressStats";
 import { PdfViewerModal } from "@/components/portal/PdfViewerModal";
+import { gameApi } from "@/lib/gameApi";
+import { StudentCourseProgressSection } from "@/components/games/StudentCourseProgressSection";
 
 interface MeetingsResponse {
   success: boolean;
@@ -200,8 +202,16 @@ function Dashboard() {
   const { data: leaderboardData } = useQuery({
     queryKey: ['dashboardQuizLeaderboard', latestQuiz?.id],
     queryFn: () => getQuizLeaderboard(latestQuiz!.id),
-    enabled: !!latestQuiz?.id,
+    enabled: !!latestQuiz?.id && Boolean((latestQuiz as any)?.showLeaderboard),
     staleTime: 1000 * 60 * 5, // 5 minutes
+    retry: false,
+  });
+
+  const { data: myGameProgressData, isLoading: gameProgressLoading } = useQuery({
+    queryKey: ['dashboardMyGameProgress'],
+    queryFn: () => gameApi.getMyProgress(),
+    enabled: !!currentUser,
+    staleTime: 1000 * 60 * 2,
     retry: 1,
   });
 
@@ -296,16 +306,24 @@ function Dashboard() {
         </div>
       </div>
 
-      {/* Detailed Progress Section */}
-      {progressStats && (
-        <div className="space-y-3">
+      {/* Detailed Progress Section (reserved height prevents CLS while stats fetch) */}
+      {(progressLoading || progressStats) && (
+        <div className="space-y-3 min-h-[168px]">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-2xl font-bold" style={{color: '#0B1F3A'}}>Learning Analysis</h2>
             {enrolledClassrooms.length > 1 && (
               <span className="text-xs text-muted-foreground italic">Showing progress for: {enrolledClassrooms[0].name}</span>
             )}
           </div>
-          <ProgressStats stats={progressStats} />
+          {progressStats ? (
+            <ProgressStats stats={progressStats} />
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 animate-pulse">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-[116px] rounded-2xl border border-border bg-white/80" />
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -722,6 +740,30 @@ function Dashboard() {
           </div>
         </Card>
       </div>
+
+      {/* Course-Wise Game Mode Progress (reserved height prevents CLS) */}
+      {(gameProgressLoading || (myGameProgressData?.courseWiseProgress && myGameProgressData.courseWiseProgress.length > 0)) && (
+        <div className="space-y-3 pt-2 min-h-[220px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Game Mode Progress</span>
+            <Link
+              to="/student/games"
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#2D9CDB] hover:underline"
+            >
+              Open Game Mode <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          {myGameProgressData?.courseWiseProgress ? (
+            <StudentCourseProgressSection courseWiseProgress={myGameProgressData.courseWiseProgress} />
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 animate-pulse">
+              {[0, 1].map((i) => (
+                <div key={i} className="h-[180px] rounded-2xl border border-border bg-white/80" />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* In-app secure PDF preview modal */}
       {previewPdf && (

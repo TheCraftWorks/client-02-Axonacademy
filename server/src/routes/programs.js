@@ -4,27 +4,47 @@ const multer = require('multer');
 const { storage, cloudinary } = require('../config/cloudinary');
 const Program = require('../models/Program');
 const { protect, restrictTo } = require('../middleware/auth');
+const { getUserAccessiblePrograms } = require('../services/game/gameAccess');
 
 const upload = multer({ storage });
+const programCache = new Map();
+const PROGRAM_CACHE_TTL_MS = 60 * 1000;
+function clearProgramCache() {
+  programCache.clear();
+}
 
 // GET / → Public: list published programs
 router.get('/', async (req, res, next) => {
   try {
-    const filter = { isPublished: true };
-    // If user is admin, allow viewing all programs (draft and published)
-    // We can check if a token exists, but let's default to published for registration choice
-    const programs = await Program.find(filter).sort({ title: 1 });
-    res.json({ success: true, programs });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = programCache.get('public_list');
+    if (cached && (Date.now() - cached.ts < PROGRAM_CACHE_TTL_MS)) {
+      return res.json(cached.data);
+    }
+    const programs = await Program.find({ isPublished: true }).sort({ title: 1 }).lean();
+    const payload = { success: true, programs };
+    programCache.set('public_list', { data: payload, ts: Date.now() });
+    res.json(payload);
   } catch (error) {
     next(error);
   }
 });
 
-// GET /admin-list → Admin: list all programs
-router.get('/admin-all', async (req, res, next) => {
+// GET /admin-all → Admin/Staff: list programs (faculty scoped to assigned courses)
+router.get('/admin-all', protect, restrictTo('admin', 'superadmin', 'faculty'), async (req, res, next) => {
   try {
-    const programs = await Program.find().sort({ title: 1 });
-    res.json({ success: true, programs });
+    if (req.user.role === 'faculty') {
+      const programs = await getUserAccessiblePrograms(req.user);
+      return res.json({ success: true, programs });
+    }
+    const cached = programCache.get('admin_all');
+    if (cached && (Date.now() - cached.ts < PROGRAM_CACHE_TTL_MS)) {
+      return res.json(cached.data);
+    }
+    const programs = await Program.find().sort({ title: 1 }).lean();
+    const payload = { success: true, programs };
+    programCache.set('admin_all', { data: payload, ts: Date.now() });
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -33,8 +53,15 @@ router.get('/admin-all', async (req, res, next) => {
 // GET /featured → Public: get featured programs (homepage)
 router.get('/featured', async (req, res, next) => {
   try {
-    const featuredPrograms = await Program.find({ isFeatured: true, isPublished: true });
-    res.json({ success: true, featuredPrograms });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const cached = programCache.get('featured_list');
+    if (cached && (Date.now() - cached.ts < PROGRAM_CACHE_TTL_MS)) {
+      return res.json(cached.data);
+    }
+    const featuredPrograms = await Program.find({ isFeatured: true, isPublished: true }).lean();
+    const payload = { success: true, featuredPrograms };
+    programCache.set('featured_list', { data: payload, ts: Date.now() });
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -96,6 +123,7 @@ router.post('/', protect, restrictTo('admin', 'superadmin'), upload.single('imag
       isPublished: resolvedStatus === 'published',
     });
 
+    clearProgramCache();
     res.status(201).json({ success: true, message: 'Program created successfully', program });
   } catch (error) {
     next(error);
@@ -143,6 +171,7 @@ router.put('/:id', protect, restrictTo('admin', 'superadmin'), upload.single('im
     if (!program) {
       return res.status(404).json({ success: false, message: 'Program not found' });
     }
+    clearProgramCache();
     res.json({ success: true, message: 'Program updated successfully', program });
   } catch (error) {
     next(error);
@@ -160,6 +189,7 @@ router.delete('/:id', protect, restrictTo('admin', 'superadmin'), async (req, re
       cloudinary.uploader.destroy(program.imagePublicId).catch(err => console.error('Cloudinary delete error:', err));
     }
     await program.deleteOne();
+    clearProgramCache();
     res.json({ success: true, message: 'Program deleted successfully' });
   } catch (error) {
     next(error);

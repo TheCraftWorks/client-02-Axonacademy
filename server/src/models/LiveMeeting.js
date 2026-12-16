@@ -53,5 +53,7 @@ const liveMeetingSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 liveMeetingSchema.index({ classroom: 1, scheduledAt: 1 });
+liveMeetingSchema.index({ 'attendees.student': 1, status: 1 });
+liveMeetingSchema.index({ status: 1, scheduledAt: 1 });
 
 module.exports = mongoose.model('LiveMeeting', liveMeetingSchema);

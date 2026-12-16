@@ -1,4 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { useClassroomStore } from "@/lib/classroomStore";
 import { 
   Plus, Star, Trash2, Edit2, Loader2, Upload, MessageSquareQuote, 
   Search, ArrowRight, ArrowLeft, RefreshCw, CheckCircle2, AlertCircle 
@@ -33,6 +34,7 @@ interface TestimonialItem {
 }
 
 function AdminFeedback() {
+  const { currentUser } = useClassroomStore();
   const [feedbacks, setFeedbacks] = useState<TestimonialItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"all" | "row1" | "row2">("all");
@@ -186,6 +188,10 @@ function AdminFeedback() {
       return true;
     });
   }, [feedbacks, activeTab, searchQuery]);
+
+  if (currentUser?.role === "faculty") {
+    return <Navigate to="/admin/classrooms" />;
+  }
 
   return (
     <div className="space-y-6 text-cream">

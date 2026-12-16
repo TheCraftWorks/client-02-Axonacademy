@@ -88,6 +88,13 @@ export default defineConfig({
 						if (id.includes("node_modules/framer-motion/") || id.includes("node_modules/gsap/")) {
 							return "vendor-animation";
 						}
+						// Heavy charting & 3D libraries (lazy-loaded on demand, cached independently)
+						if (id.includes("node_modules/recharts/") || id.includes("node_modules/d3-")) {
+							return "vendor-charts";
+						}
+						if (id.includes("node_modules/three/")) {
+							return "vendor-three";
+						}
 						// Utilities
 						if (id.includes("node_modules/axios/") || id.includes("node_modules/sonner/") || id.includes("node_modules/zustand/")) {
 							return "vendor-utils";

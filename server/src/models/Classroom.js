@@ -34,5 +34,7 @@ const classroomSchema = new mongoose.Schema({
 
 classroomSchema.index({ code: 1, program: 1, status: 1 });
 classroomSchema.index({ 'students.student': 1, status: 1 });
+classroomSchema.index({ instructors: 1, status: 1 });
+classroomSchema.index({ status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Classroom', classroomSchema);

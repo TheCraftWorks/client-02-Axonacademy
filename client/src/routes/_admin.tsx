@@ -1,6 +1,6 @@
 import { createFileRoute, Outlet, Navigate } from "@tanstack/react-router";
 import {
-  LayoutDashboard, BookOpen, Users, GraduationCap, ClipboardList,
+  LayoutDashboard, BookOpen, Users, GraduationCap, ClipboardList, Gamepad2,
   Briefcase, BarChart3, CreditCard, Settings, School, MessageCircle, Award, Video, MessageSquareQuote
 } from "lucide-react";
 import { PortalShell } from "@/components/portal/PortalShell";
@@ -16,6 +16,7 @@ const ADMIN_NAV = [
   { label: "Students", to: "/admin/students", icon: Users },
   // { label: "Faculty", to: "/admin/faculty", icon: GraduationCap },
   { label: "Exams", to: "/admin/exams", icon: ClipboardList },
+  { label: "Game Management", to: "/admin/games", icon: Gamepad2 },
   // { label: "Placements", to: "/admin/placements", icon: Briefcase },
   { label: "Analytics", to: "/admin/analytics", icon: BarChart3 },
   // { label: "Finance", to: "/admin/finance", icon: CreditCard },
@@ -30,6 +31,7 @@ const FACULTY_NAV = [
   { label: "Attendance", to: "/admin/classes", icon: School },
   { label: "Students", to: "/admin/students", icon: Users },
   { label: "Exams", to: "/admin/exams", icon: ClipboardList },
+  { label: "Game Questions", to: "/admin/games", icon: Gamepad2 },
   { label: "Messages", to: "/admin/messages", icon: MessageCircle },
 ];
 

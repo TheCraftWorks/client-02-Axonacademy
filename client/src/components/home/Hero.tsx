@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Play, Sparkles, Activity, HeartPulse, Pill, Microscope } from "lucide-react";
+import { ArrowRight, Play, Sparkles } from "lucide-react";
 
 const stats = [
   { v: "1,000+", l: "Sidhha Aspirants Mentored " },
@@ -10,59 +10,58 @@ const stats = [
 ];
 
 export function Hero() {
-  const [mobileVideoLoaded, setMobileVideoLoaded] = useState(false);
-  const [desktopVideoLoaded, setDesktopVideoLoaded] = useState(false);
+  const [videoLoaded, setVideoLoaded] = useState(false);
+  const [videoSrc, setVideoSrc] = useState<string | null>(null);
+  const [isDesktop, setIsDesktop] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const desktop = mq.matches;
+    setIsDesktop(desktop);
+    // Defer heavy hero video download until after first paint so poster LCP renders instantly
+    const timer = window.setTimeout(() => {
+      setVideoSrc(desktop ? "/doctorforlaptop.mp4" : "/doctormobile.mp4");
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   return (
-    <section className="relative overflow-hidden pt-6 lg:pt-3 pb-6 lg:pb-16">
+    <section className="relative overflow-hidden pt-6 lg:pt-3 pb-6 lg:pb-16 min-h-[540px] lg:min-h-[600px]">
       {/* Fallback solid theme background to avoid any white/broken flash */}
       <div className="absolute inset-0 -z-30 bg-gradient-to-b from-navy via-[#0A1D36] to-navy" />
 
-      {/* Poster placeholder image displayed instantly while video streams */}
-      <img
-        src="/hero-poster-mobile.jpg"
-        alt="Hero preview"
-        className={`absolute inset-0 -z-20 w-full h-full object-cover scale-x-[1.24] scale-y-[1.04] origin-center md:hidden transition-opacity duration-700 ${
-          mobileVideoLoaded ? "opacity-0 pointer-events-none" : "opacity-100"
-        }`}
-      />
-      <img
-        src="/hero-poster.jpg"
-        alt="Hero preview"
-        className={`absolute inset-0 -z-20 w-full h-full object-cover hidden md:block transition-opacity duration-700 ${
-          desktopVideoLoaded ? "opacity-0 pointer-events-none" : "opacity-100"
-        }`}
-      />
+      {/* Poster placeholder image displayed instantly with high fetch priority for optimal LCP */}
+      <picture className="pointer-events-none">
+        <source media="(min-width: 768px)" srcSet="/hero-poster.jpg" />
+        <img
+          src="/hero-poster-mobile.jpg"
+          alt="Axon Med Academy"
+          fetchPriority="high"
+          decoding="async"
+          className={`absolute inset-0 -z-20 w-full h-full object-cover md:scale-100 scale-x-[1.24] scale-y-[1.04] origin-center transition-opacity duration-700 ${
+            videoLoaded ? "opacity-0 pointer-events-none" : "opacity-100"
+          }`}
+        />
+      </picture>
 
-      {/* Background Videos: gentle horizontal scaling trims the side black space without cutting off the person */}
-      <video
-        src="/doctormobile.mp4"
-        poster="/hero-poster-mobile.jpg"
-        autoPlay
-        loop
-        muted
-        playsInline
-        preload="auto"
-        onLoadedData={() => setMobileVideoLoaded(true)}
-        onCanPlay={() => setMobileVideoLoaded(true)}
-        className={`absolute inset-0 -z-10 w-full h-full object-cover scale-x-[1.24] scale-y-[1.04] origin-center md:hidden transition-opacity duration-700 ${
-          mobileVideoLoaded ? "opacity-100" : "opacity-0"
-        }`}
-      />
-      <video
-        src="/doctorforlaptop.mp4"
-        poster="/hero-poster.jpg"
-        autoPlay
-        loop
-        muted
-        playsInline
-        preload="auto"
-        onLoadedData={() => setDesktopVideoLoaded(true)}
-        onCanPlay={() => setDesktopVideoLoaded(true)}
-        className={`absolute inset-0 -z-10 w-full h-full object-cover hidden md:block transition-opacity duration-700 ${
-          desktopVideoLoaded ? "opacity-100" : "opacity-0"
-        }`}
-      />
+      {/* Single viewport-matched video only (prevents downloading both mobile & desktop videos) */}
+      {videoSrc && (
+        <video
+          src={videoSrc}
+          poster={isDesktop ? "/hero-poster.jpg" : "/hero-poster-mobile.jpg"}
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="metadata"
+          onLoadedData={() => setVideoLoaded(true)}
+          onCanPlay={() => setVideoLoaded(true)}
+          className={`absolute inset-0 -z-10 w-full h-full object-cover md:scale-100 scale-x-[1.24] scale-y-[1.04] origin-center transition-opacity duration-700 ${
+            videoLoaded ? "opacity-100" : "opacity-0"
+          }`}
+        />
+      )}
 
       {/* Dark gradient overlay for text readability */}
       <div className="absolute inset-0 -z-10 bg-gradient-to-r from-navy/70 via-navy/50 to-navy/20 md:from-navy/85 md:via-navy/50 md:to-transparent" />

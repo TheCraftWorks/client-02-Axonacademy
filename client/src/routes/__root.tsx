@@ -211,6 +211,11 @@ function RootComponent() {
         if (!isMounted) return;
 
         if (!payload || !payload.user) {
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.removeItem('accessToken');
+            } catch {}
+          }
           classroomStore.setState((s) => ({ ...s, currentUser: null, accessToken: null, authReady: true }));
           setAuthReady(true);
           return;

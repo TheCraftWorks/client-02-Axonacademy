@@ -30,5 +30,6 @@ const enrollmentSchema = new mongoose.Schema({
 
 // Enforce unique enrollment per student per program
 enrollmentSchema.index({ student: 1, program: 1 }, { unique: true });
+enrollmentSchema.index({ student: 1, status: 1 });
 
 module.exports = mongoose.model('Enrollment', enrollmentSchema);

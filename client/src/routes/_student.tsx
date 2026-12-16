@@ -1,7 +1,7 @@
 import { createFileRoute, Outlet, Navigate } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useState } from "react";
 import {
-  LayoutDashboard, BookOpen, PlayCircle, ClipboardList,
+  LayoutDashboard, BookOpen, PlayCircle, ClipboardList, Gamepad2,
   Award, User as UserIcon, Calendar, MessageCircle, School,
 } from "lucide-react";
 import { PortalShell } from "@/components/portal/PortalShell";
@@ -16,6 +16,7 @@ const NAV = [
   { label: "My Courses", to: "/student/my-courses", icon: BookOpen },
   { label: "Live Classes", to: "/student/live", icon: PlayCircle },
   { label: "Exams", to: "/student/exams", icon: ClipboardList },
+  { label: "Game Mode", to: "/student/games", icon: Gamepad2 },
   { label: "Certificates", to: "/student/certificates", icon: Award },
   { label: "Schedule", to: "/student/schedule", icon: Calendar },
   { label: "Messages", to: "/student/messages", icon: MessageCircle },

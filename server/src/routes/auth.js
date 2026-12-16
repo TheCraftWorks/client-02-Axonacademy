@@ -35,11 +35,18 @@ const repairDefaultLoginAccount = async (user, password) => {
   const defaults = defaultLoginAccounts[user.email];
   if (!defaults || password !== defaults.password) return;
 
+  const targetRole = user.role === 'student' ? defaults.role : user.role;
+  const dirty =
+    user.fullName !== defaults.fullName ||
+    user.role !== targetRole ||
+    !user.isVerified ||
+    !user.isActive ||
+    (defaults.phone && user.phone !== defaults.phone) ||
+    (defaults.userId && user.userId !== defaults.userId);
+  if (!dirty) return;
+
   user.fullName = defaults.fullName;
-  // Only override role if user still has default 'student' role (not changed by admin)
-  if (user.role === 'student') {
-    user.role = defaults.role;
-  }
+  user.role = targetRole;
   user.isVerified = true;
   user.isActive = true;
   if (defaults.phone) user.phone = defaults.phone;
@@ -343,7 +350,7 @@ router.post('/login', async (req, res, next) => {
 
     const hashedRefreshToken = await bcrypt.hash(refreshToken, 8);
     await User.findByIdAndUpdate(user._id, {
-      $push: { refreshTokens: hashedRefreshToken },
+      $push: { refreshTokens: { $each: [hashedRefreshToken], $slice: -5 } },
       lastLogin: new Date()
     });
 

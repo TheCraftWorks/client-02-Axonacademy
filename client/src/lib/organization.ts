@@ -34,22 +34,43 @@ export function normalizeOrganization(raw: Partial<OrganizationDetails> = {}): O
   };
 }
 
+let cachedOrg: OrganizationDetails | null = null;
+let cachedOrgTs = 0;
+let inFlightOrgPromise: Promise<OrganizationDetails> | null = null;
+const ORG_CACHE_TTL_MS = 5 * 60 * 1000;
+
+async function fetchOrganizationOnce(): Promise<OrganizationDetails> {
+  if (cachedOrg && Date.now() - cachedOrgTs < ORG_CACHE_TTL_MS) {
+    return cachedOrg;
+  }
+  if (inFlightOrgPromise) return inFlightOrgPromise;
+  inFlightOrgPromise = api.get("/public/contact-details")
+    .then((res) => {
+      if (res.success && res.contactDetails) {
+        cachedOrg = normalizeOrganization(res.contactDetails);
+        cachedOrgTs = Date.now();
+        return cachedOrg;
+      }
+      return cachedOrg || defaultOrganization;
+    })
+    .catch((err) => {
+      console.error("Failed to load organization details:", err);
+      return cachedOrg || defaultOrganization;
+    })
+    .finally(() => {
+      inFlightOrgPromise = null;
+    });
+  return inFlightOrgPromise;
+}
+
 export function useOrganizationDetails() {
-  const [organization, setOrganization] = useState<OrganizationDetails>(defaultOrganization);
+  const [organization, setOrganization] = useState<OrganizationDetails>(cachedOrg || defaultOrganization);
 
   useEffect(() => {
     let mounted = true;
-
-    api.get("/public/contact-details")
-      .then((res) => {
-        if (mounted && res.success && res.contactDetails) {
-          setOrganization(normalizeOrganization(res.contactDetails));
-        }
-      })
-      .catch((err) => {
-        console.error("Failed to load organization details:", err);
-      });
-
+    fetchOrganizationOnce().then((org) => {
+      if (mounted) setOrganization(org);
+    });
     return () => {
       mounted = false;
     };

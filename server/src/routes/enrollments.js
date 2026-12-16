@@ -7,10 +7,10 @@ const Quiz = require('../models/Quiz');
 const QuizAttempt = require('../models/QuizAttempt');
 const LiveMeeting = require('../models/LiveMeeting');
 const Classroom = require('../models/Classroom');
-const { protect } = require('../middleware/auth');
+const { protect, restrictTo, verifyClassroomAccess } = require('../middleware/auth');
 
 // POST / → Student: enroll in a program+batch (after payment)
-router.post('/', (req, res) => {
+router.post('/', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Student enrolled (placeholder)' });
 });
 
@@ -47,25 +47,23 @@ router.get('/classroom/:classroomId/progress', protect, async (req, res, next) =
     const { classroomId } = req.params;
     const studentId = req.user._id;
 
-    const classroom = await Classroom.findById(classroomId);
+    const classroom = await Classroom.findById(classroomId).lean();
     if (!classroom) {
       return res.status(404).json({ success: false, message: 'Classroom not found' });
     }
+    if (!verifyClassroomAccess(classroom, req.user, false)) {
+      return res.status(403).json({ success: false, message: 'You do not have access to this classroom' });
+    }
 
-    // 1. Live Class Attendance
-    const totalSessions = await LiveMeeting.countDocuments({ 
-      classroom: classroomId,
-      status: 'ended'
-    });
+    // Execute independent progress queries in parallel instead of sequentially
+    const [totalSessions, attendedSessions, recordings, quizzes, attempts] = await Promise.all([
+      LiveMeeting.countDocuments({ classroom: classroomId, status: 'ended' }),
+      LiveMeeting.countDocuments({ classroom: classroomId, status: 'ended', 'attendees.student': studentId }),
+      ClassroomRecording.find({ classroom: classroomId, isPublished: true }).select('duration viewStats').lean(),
+      Quiz.find({ classroom: classroomId, status: { $in: ['published', 'closed'] } }).select('_id').lean(),
+      QuizAttempt.find({ classroom: classroomId, student: studentId, status: 'submitted' }).select('quiz score.percentage').lean(),
+    ]);
 
-    const attendedSessions = await LiveMeeting.countDocuments({
-      classroom: classroomId,
-      status: 'ended',
-      'attendees.student': studentId
-    });
-
-    // 2. Recorded Video Watching
-    const recordings = await ClassroomRecording.find({ classroom: classroomId, isPublished: true });
     const totalRecordings = recordings.length;
     let completedRecordings = 0;
     let totalWatchedSec = 0;
@@ -73,7 +71,7 @@ router.get('/classroom/:classroomId/progress', protect, async (req, res, next) =
 
     recordings.forEach(rec => {
       totalDurationSec += rec.duration || 0;
-      const stats = rec.viewStats.find(v => v.student.toString() === studentId.toString());
+      const stats = (rec.viewStats || []).find(v => String(v.student) === String(studentId));
       if (stats) {
         totalWatchedSec += stats.totalWatchedSec || 0;
         if (stats.completedAt || (rec.duration > 0 && stats.totalWatchedSec >= rec.duration * 0.9)) {
@@ -82,15 +80,7 @@ router.get('/classroom/:classroomId/progress', protect, async (req, res, next) =
       }
     });
 
-    // 3. Quiz Performance
-    const quizzes = await Quiz.find({ classroom: classroomId, status: { $in: ['published', 'closed'] } });
     const totalQuizzes = quizzes.length;
-    
-    const attempts = await QuizAttempt.find({ 
-      classroom: classroomId, 
-      student: studentId,
-      status: 'submitted'
-    });
 
     const completedQuizzes = new Set(attempts.map(a => a.quiz.toString())).size;
     
@@ -137,18 +127,19 @@ router.get('/classroom/:classroomId/progress', protect, async (req, res, next) =
 });
 
 // PUT /:id/progress → Update lesson progress
-router.put('/:id/progress', (req, res) => {
+router.put('/:id/progress', protect, (req, res) => {
   res.json({ success: true, message: 'Progress updated (placeholder)' });
 });
 
 // GET /admin/all → Admin: all enrollments (paginated)
-router.get('/admin/all', protect, async (req, res, next) => {
+router.get('/admin/all', protect, restrictTo('admin', 'superadmin', 'faculty'), async (req, res, next) => {
   try {
     const enrollments = await Enrollment.find()
       .populate('student', 'fullName email')
       .populate('program', 'title')
       .populate('batch', 'batchCode')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
     res.json({ success: true, enrollments });
   } catch (error) {
     next(error);
@@ -156,12 +147,12 @@ router.get('/admin/all', protect, async (req, res, next) => {
 });
 
 // PUT /admin/:id/status → Admin: change enrollment status
-router.put('/admin/:id/status', (req, res) => {
+router.put('/admin/:id/status', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Enrollment status updated (placeholder)' });
 });
 
 // DELETE /:id → Admin: drop enrollment
-router.delete('/:id', (req, res) => {
+router.delete('/:id', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Enrollment dropped (placeholder)' });
 });
 

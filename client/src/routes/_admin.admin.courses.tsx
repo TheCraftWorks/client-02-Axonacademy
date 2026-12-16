@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { Plus, Edit2, Trash2, X, IndianRupee, BookOpen, TrendingUp, Loader2, AlertCircle, RefreshCw } from "lucide-react";
 import { DarkCard } from "@/components/portal/PortalShell";
 import { useClassroomStore } from "@/lib/classroomStore";
@@ -240,7 +240,7 @@ function DeleteConfirm({
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 function AdminCourses() {
-  const { classrooms } = useClassroomStore();
+  const { classrooms, currentUser } = useClassroomStore();
 
   const [courses, setCourses] = useState<ProgramCourse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -339,6 +339,9 @@ function AdminCourses() {
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
+  if (currentUser?.role === "faculty") {
+    return <Navigate to="/admin/classrooms" />;
+  }
   return (
     <div className="space-y-6 text-cream">
       {showCreate && <CourseModal onClose={() => setShowCreate(false)} onSave={handleSave} />}

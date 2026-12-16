@@ -497,6 +497,13 @@ export async function resetPassword(identifier: string, otp: string, newPassword
 
 export async function logoutUser() {
   invalidateClientClassroomCache();
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem('accessToken');
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+    } catch {}
+  }
   return fetchJson('/auth/logout', { method: 'POST' });
 }
 

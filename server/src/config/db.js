@@ -28,6 +28,16 @@ const seedDefaultUsers = async () => {
       const existing = await User.findOne({ email: defaultUser.email }).select('+password');
       if (existing) {
         const passwordMatches = await existing.comparePassword(defaultUser.password);
+        const dirty =
+          existing.fullName !== defaultUser.fullName ||
+          existing.role !== defaultUser.role ||
+          !existing.isVerified ||
+          !existing.isActive ||
+          (defaultUser.phone && existing.phone !== defaultUser.phone) ||
+          (defaultUser.userId && existing.userId !== defaultUser.userId) ||
+          !passwordMatches;
+        if (!dirty) continue;
+
         existing.fullName = defaultUser.fullName;
         existing.role = defaultUser.role;
         existing.isVerified = true;
@@ -62,6 +72,10 @@ const connectDB = async () => {
       // Only auto-build indexes in development. In production this causes
       // slow startup times as Mongoose rebuilds all indexes on every restart.
       autoIndex: process.env.NODE_ENV !== 'production',
+      maxPoolSize: 50,
+      minPoolSize: 5,
+      serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 45000,
     });
 
     console.log(`[Database] MongoDB Connected successfully to host: ${conn.connection.host}`);

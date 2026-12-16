@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { useState, useEffect, useRef } from "react";
 import { Plus, Folder, Video, ChevronRight, ArrowLeft, Play, Edit, Trash2, Settings, RotateCw, ShieldAlert } from "lucide-react";
 import { api, uploadLibraryRecordingToCloudflare } from "@/lib/api";
@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_admin/admin/recordings")({
 });
 
 function GlobalRecordingsLibrary() {
-  const { accessToken } = useClassroomStore();
+  const { accessToken, currentUser } = useClassroomStore();
   const [folders, setFolders] = useState<any[]>([]);
   const [recordings, setRecordings] = useState<any[]>([]);
   const [currentFolder, setCurrentFolder] = useState<any | null>(null);
@@ -414,6 +414,10 @@ function GlobalRecordingsLibrary() {
   const visibleRecordings = currentFolder 
     ? recordings.filter(r => r.folder === currentFolder._id)
     : recordings.filter(r => !r.folder);
+
+  if (currentUser?.role === "faculty") {
+    return <Navigate to="/admin/classrooms" />;
+  }
 
   return (
     <div className="space-y-6">

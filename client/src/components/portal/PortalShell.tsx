@@ -51,6 +51,13 @@ export function PortalShell({ variant, brand, nav, user, children }: PortalShell
     } catch (err) {
       console.error("Logout error:", err);
     } finally {
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem("accessToken");
+          localStorage.removeItem("token");
+          localStorage.removeItem("user");
+        } catch {}
+      }
       classroomStore.setState(() => ({ currentUser: null, accessToken: null, classrooms: [] }));
       navigate({ to: "/" });
     }

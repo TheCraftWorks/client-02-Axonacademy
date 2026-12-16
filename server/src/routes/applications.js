@@ -1,5 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const { protect, restrictTo } = require('../middleware/auth');
+
+router.use(protect);
 
 // POST / → Start new application (creates draft)
 router.post('/', (req, res) => {
@@ -27,22 +30,22 @@ router.post('/:id/payment', (req, res) => {
 });
 
 // GET / → Admin: list all applications (paginated)
-router.get('/', (req, res) => {
+router.get('/', restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, applications: [] });
 });
 
 // GET /:id → Admin: get application details
-router.get('/:id', (req, res) => {
+router.get('/:id', restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, application: {} });
 });
 
 // PUT /:id/status → Admin: accept / reject / waitlist
-router.put('/:id/status', (req, res) => {
+router.put('/:id/status', restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Application status changed (placeholder)' });
 });
 
 // DELETE /:id → Admin: delete draft application
-router.delete('/:id', (req, res) => {
+router.delete('/:id', restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Draft deleted (placeholder)' });
 });
 

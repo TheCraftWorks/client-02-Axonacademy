@@ -41,8 +41,8 @@ export function Navbar() {
     <header className="fixed top-0 left-0 z-50 w-full bg-navy border-b border-navy-800 shadow-lg">
       <div className="mx-auto flex h-16 w-full max-w-[1400px] items-center justify-between px-5 lg:px-8">
         <Link to="/" className="flex items-center gap-2 group">
-          <span className="grid h-12 w-12 place-items-center rounded-xl bg-gold transition-transform overflow-hidden">
-            <img src="../../logo.jpeg" alt="Logo" className="h-full w-full object-cover" />
+          <span className="grid h-12 w-12 place-items-center rounded-xl bg-gold transition-transform overflow-hidden shrink-0">
+            <img src="/logo.jpeg" alt="Axon Med Academy" width={48} height={48} className="h-full w-full object-cover" />
           </span>
           <span className="font-display text-[17px] font-extrabold tracking-tight text-white">
             {organization.name}

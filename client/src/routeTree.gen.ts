@@ -31,6 +31,7 @@ import { Route as AdminAdminExamsRouteImport } from './routes/_admin.admin.exams
 import { Route as AdminAdminFacultyRouteImport } from './routes/_admin.admin.faculty'
 import { Route as AdminAdminFeedbackRouteImport } from './routes/_admin.admin.feedback'
 import { Route as AdminAdminFinanceRouteImport } from './routes/_admin.admin.finance'
+import { Route as AdminAdminGamesRouteImport } from './routes/_admin.admin.games'
 import { Route as AdminAdminMessagesRouteImport } from './routes/_admin.admin.messages'
 import { Route as AdminAdminPlacementsRouteImport } from './routes/_admin.admin.placements'
 import { Route as AdminAdminRecordingsRouteImport } from './routes/_admin.admin.recordings'
@@ -39,6 +40,7 @@ import { Route as AdminAdminStudentsRouteImport } from './routes/_admin.admin.st
 import { Route as StudentStudentCertificatesRouteImport } from './routes/_student.student.certificates'
 import { Route as StudentStudentDashboardRouteImport } from './routes/_student.student.dashboard'
 import { Route as StudentStudentExamsRouteImport } from './routes/_student.student.exams'
+import { Route as StudentStudentGamesRouteImport } from './routes/_student.student.games'
 import { Route as StudentStudentLiveRouteImport } from './routes/_student.student.live'
 import { Route as StudentStudentMessagesRouteImport } from './routes/_student.student.messages'
 import { Route as StudentStudentProfileRouteImport } from './routes/_student.student.profile'
@@ -163,6 +165,11 @@ const AdminAdminFinanceRoute = AdminAdminFinanceRouteImport.update({
   path: '/admin/finance',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminAdminGamesRoute = AdminAdminGamesRouteImport.update({
+  id: '/admin/games',
+  path: '/admin/games',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminAdminMessagesRoute = AdminAdminMessagesRouteImport.update({
   id: '/admin/messages',
   path: '/admin/messages',
@@ -202,6 +209,11 @@ const StudentStudentDashboardRoute = StudentStudentDashboardRouteImport.update({
 const StudentStudentExamsRoute = StudentStudentExamsRouteImport.update({
   id: '/student/exams',
   path: '/student/exams',
+  getParentRoute: () => StudentRoute,
+} as any)
+const StudentStudentGamesRoute = StudentStudentGamesRouteImport.update({
+  id: '/student/games',
+  path: '/student/games',
   getParentRoute: () => StudentRoute,
 } as any)
 const StudentStudentLiveRoute = StudentStudentLiveRouteImport.update({
@@ -303,6 +315,7 @@ export interface FileRoutesByFullPath {
   '/admin/faculty': typeof AdminAdminFacultyRoute
   '/admin/feedback': typeof AdminAdminFeedbackRoute
   '/admin/finance': typeof AdminAdminFinanceRoute
+  '/admin/games': typeof AdminAdminGamesRoute
   '/admin/messages': typeof AdminAdminMessagesRoute
   '/admin/placements': typeof AdminAdminPlacementsRoute
   '/admin/recordings': typeof AdminAdminRecordingsRoute
@@ -311,6 +324,7 @@ export interface FileRoutesByFullPath {
   '/student/certificates': typeof StudentStudentCertificatesRoute
   '/student/dashboard': typeof StudentStudentDashboardRoute
   '/student/exams': typeof StudentStudentExamsRoute
+  '/student/games': typeof StudentStudentGamesRoute
   '/student/live': typeof StudentStudentLiveRoute
   '/student/messages': typeof StudentStudentMessagesRoute
   '/student/profile': typeof StudentStudentProfileRoute
@@ -347,6 +361,7 @@ export interface FileRoutesByTo {
   '/admin/faculty': typeof AdminAdminFacultyRoute
   '/admin/feedback': typeof AdminAdminFeedbackRoute
   '/admin/finance': typeof AdminAdminFinanceRoute
+  '/admin/games': typeof AdminAdminGamesRoute
   '/admin/messages': typeof AdminAdminMessagesRoute
   '/admin/placements': typeof AdminAdminPlacementsRoute
   '/admin/recordings': typeof AdminAdminRecordingsRoute
@@ -355,6 +370,7 @@ export interface FileRoutesByTo {
   '/student/certificates': typeof StudentStudentCertificatesRoute
   '/student/dashboard': typeof StudentStudentDashboardRoute
   '/student/exams': typeof StudentStudentExamsRoute
+  '/student/games': typeof StudentStudentGamesRoute
   '/student/live': typeof StudentStudentLiveRoute
   '/student/messages': typeof StudentStudentMessagesRoute
   '/student/profile': typeof StudentStudentProfileRoute
@@ -394,6 +410,7 @@ export interface FileRoutesById {
   '/_admin/admin/faculty': typeof AdminAdminFacultyRoute
   '/_admin/admin/feedback': typeof AdminAdminFeedbackRoute
   '/_admin/admin/finance': typeof AdminAdminFinanceRoute
+  '/_admin/admin/games': typeof AdminAdminGamesRoute
   '/_admin/admin/messages': typeof AdminAdminMessagesRoute
   '/_admin/admin/placements': typeof AdminAdminPlacementsRoute
   '/_admin/admin/recordings': typeof AdminAdminRecordingsRoute
@@ -402,6 +419,7 @@ export interface FileRoutesById {
   '/_student/student/certificates': typeof StudentStudentCertificatesRoute
   '/_student/student/dashboard': typeof StudentStudentDashboardRoute
   '/_student/student/exams': typeof StudentStudentExamsRoute
+  '/_student/student/games': typeof StudentStudentGamesRoute
   '/_student/student/live': typeof StudentStudentLiveRoute
   '/_student/student/messages': typeof StudentStudentMessagesRoute
   '/_student/student/profile': typeof StudentStudentProfileRoute
@@ -440,6 +458,7 @@ export interface FileRouteTypes {
     | '/admin/faculty'
     | '/admin/feedback'
     | '/admin/finance'
+    | '/admin/games'
     | '/admin/messages'
     | '/admin/placements'
     | '/admin/recordings'
@@ -448,6 +467,7 @@ export interface FileRouteTypes {
     | '/student/certificates'
     | '/student/dashboard'
     | '/student/exams'
+    | '/student/games'
     | '/student/live'
     | '/student/messages'
     | '/student/profile'
@@ -484,6 +504,7 @@ export interface FileRouteTypes {
     | '/admin/faculty'
     | '/admin/feedback'
     | '/admin/finance'
+    | '/admin/games'
     | '/admin/messages'
     | '/admin/placements'
     | '/admin/recordings'
@@ -492,6 +513,7 @@ export interface FileRouteTypes {
     | '/student/certificates'
     | '/student/dashboard'
     | '/student/exams'
+    | '/student/games'
     | '/student/live'
     | '/student/messages'
     | '/student/profile'
@@ -530,6 +552,7 @@ export interface FileRouteTypes {
     | '/_admin/admin/faculty'
     | '/_admin/admin/feedback'
     | '/_admin/admin/finance'
+    | '/_admin/admin/games'
     | '/_admin/admin/messages'
     | '/_admin/admin/placements'
     | '/_admin/admin/recordings'
@@ -538,6 +561,7 @@ export interface FileRouteTypes {
     | '/_student/student/certificates'
     | '/_student/student/dashboard'
     | '/_student/student/exams'
+    | '/_student/student/games'
     | '/_student/student/live'
     | '/_student/student/messages'
     | '/_student/student/profile'
@@ -727,6 +751,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAdminFinanceRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/_admin/admin/games': {
+      id: '/_admin/admin/games'
+      path: '/admin/games'
+      fullPath: '/admin/games'
+      preLoaderRoute: typeof AdminAdminGamesRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/_admin/admin/messages': {
       id: '/_admin/admin/messages'
       path: '/admin/messages'
@@ -781,6 +812,13 @@ declare module '@tanstack/react-router' {
       path: '/student/exams'
       fullPath: '/student/exams'
       preLoaderRoute: typeof StudentStudentExamsRouteImport
+      parentRoute: typeof StudentRoute
+    }
+    '/_student/student/games': {
+      id: '/_student/student/games'
+      path: '/student/games'
+      fullPath: '/student/games'
+      preLoaderRoute: typeof StudentStudentGamesRouteImport
       parentRoute: typeof StudentRoute
     }
     '/_student/student/live': {
@@ -893,6 +931,7 @@ interface AdminRouteChildren {
   AdminAdminFacultyRoute: typeof AdminAdminFacultyRoute
   AdminAdminFeedbackRoute: typeof AdminAdminFeedbackRoute
   AdminAdminFinanceRoute: typeof AdminAdminFinanceRoute
+  AdminAdminGamesRoute: typeof AdminAdminGamesRoute
   AdminAdminMessagesRoute: typeof AdminAdminMessagesRoute
   AdminAdminPlacementsRoute: typeof AdminAdminPlacementsRoute
   AdminAdminRecordingsRoute: typeof AdminAdminRecordingsRoute
@@ -914,6 +953,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminAdminFacultyRoute: AdminAdminFacultyRoute,
   AdminAdminFeedbackRoute: AdminAdminFeedbackRoute,
   AdminAdminFinanceRoute: AdminAdminFinanceRoute,
+  AdminAdminGamesRoute: AdminAdminGamesRoute,
   AdminAdminMessagesRoute: AdminAdminMessagesRoute,
   AdminAdminPlacementsRoute: AdminAdminPlacementsRoute,
   AdminAdminRecordingsRoute: AdminAdminRecordingsRoute,
@@ -933,6 +973,7 @@ interface StudentRouteChildren {
   StudentStudentCertificatesRoute: typeof StudentStudentCertificatesRoute
   StudentStudentDashboardRoute: typeof StudentStudentDashboardRoute
   StudentStudentExamsRoute: typeof StudentStudentExamsRoute
+  StudentStudentGamesRoute: typeof StudentStudentGamesRoute
   StudentStudentLiveRoute: typeof StudentStudentLiveRoute
   StudentStudentMessagesRoute: typeof StudentStudentMessagesRoute
   StudentStudentProfileRoute: typeof StudentStudentProfileRoute
@@ -948,6 +989,7 @@ const StudentRouteChildren: StudentRouteChildren = {
   StudentStudentCertificatesRoute: StudentStudentCertificatesRoute,
   StudentStudentDashboardRoute: StudentStudentDashboardRoute,
   StudentStudentExamsRoute: StudentStudentExamsRoute,
+  StudentStudentGamesRoute: StudentStudentGamesRoute,
   StudentStudentLiveRoute: StudentStudentLiveRoute,
   StudentStudentMessagesRoute: StudentStudentMessagesRoute,
   StudentStudentProfileRoute: StudentStudentProfileRoute,

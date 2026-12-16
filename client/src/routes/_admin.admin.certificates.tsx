@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import React, { useState, useEffect } from "react";
 import { LuAward, LuUpload, LuLink, LuX, LuCheck, LuSearch, LuArrowLeft } from "react-icons/lu";
 import { DarkCard } from "@/components/portal/PortalShell";
@@ -131,6 +131,10 @@ function AdminCertificates() {
 
   const activeCount = classStudents.filter((s: any) => s.status === "active").length;
   const certCount = classStudents.filter((s: any) => s.certificateUrl).length;
+
+  if (currentUser?.role === "faculty") {
+    return <Navigate to="/admin/classrooms" />;
+  }
 
   return (
     <div className="space-y-6">

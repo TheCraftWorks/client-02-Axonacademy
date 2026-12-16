@@ -28,9 +28,22 @@ const { storage, cloudinary, blogStorage } = require('../config/cloudinary');
 const upload = multer({ storage });
 const uploadBlogImage = multer({ storage: blogStorage });
 const videoUpload = multer({ storage: multer.memoryStorage() });
+const publicRoutes = require('./public');
+
+// Automatically invalidate public micro-cache after any successful admin mutation
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode < 400 && typeof publicRoutes.clearPublicCache === 'function') {
+        publicRoutes.clearPublicCache();
+      }
+    });
+  }
+  next();
+});
 
 // GET /stats → Command center stats: sessions, exams, incidents, users
-router.get('/stats', (req, res) => {
+router.get('/stats', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({
     success: true,
     stats: {
@@ -97,7 +110,7 @@ router.get('/users', protect, restrictTo('admin', 'superadmin', 'faculty'), asyn
 });
 
 // GET /users/:id → Get user + profile detail
-router.get('/users/:id', (req, res) => {
+router.get('/users/:id', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, user: { id: req.params.id } });
 });
 
@@ -171,17 +184,17 @@ router.post('/users', protect, restrictTo('admin', 'superadmin'), async (req, re
 });
 
 // PUT /users/:id → Update user
-router.put('/users/:id', (req, res) => {
+router.put('/users/:id', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'User updated (placeholder)' });
 });
 
 // PUT /users/:id/status → Activate/deactivate user
-router.put('/users/:id/status', (req, res) => {
+router.put('/users/:id/status', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'User status updated (placeholder)' });
 });
 
 // PUT /users/:id/role → Change user role
-router.put('/users/:id/role', (req, res) => {
+router.put('/users/:id/role', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'User role updated (placeholder)' });
 });
 
@@ -225,27 +238,27 @@ router.delete('/users/:id', protect, restrictTo('admin', 'superadmin'), async (r
 // ==========================================
 
 // GET /analytics/enrollment → Enrollment trends chart data
-router.get('/analytics/enrollment', (req, res) => {
+router.get('/analytics/enrollment', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, chartData: [] });
 });
 
 // GET /analytics/revenue → Revenue breakdown chart data
-router.get('/analytics/revenue', (req, res) => {
+router.get('/analytics/revenue', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, chartData: [] });
 });
 
 // GET /analytics/attendance → Attendance analytics
-router.get('/analytics/attendance', (req, res) => {
+router.get('/analytics/attendance', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, analytics: {} });
 });
 
 // GET /analytics/exam → Exam pass rates, score distributions
-router.get('/analytics/exam', (req, res) => {
+router.get('/analytics/exam', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, analytics: {} });
 });
 
 // GET /analytics/dropout-risk → Students at dropout risk
-router.get('/analytics/dropout-risk', (req, res) => {
+router.get('/analytics/dropout-risk', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, riskList: [] });
 });
 
@@ -254,17 +267,17 @@ router.get('/analytics/dropout-risk', (req, res) => {
 // ==========================================
 
 // GET /proctor/logs → All proctor logs (filter severity/exam/student)
-router.get('/proctor/logs', (req, res) => {
+router.get('/proctor/logs', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, logs: [] });
 });
 
 // PUT /proctor/logs/:id/resolve → Resolve incident
-router.put('/proctor/logs/:id/resolve', (req, res) => {
+router.put('/proctor/logs/:id/resolve', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Incident resolved (placeholder)' });
 });
 
 // GET /proctor/logs/export → Export CSV
-router.get('/proctor/logs/export', (req, res) => {
+router.get('/proctor/logs/export', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.setHeader('Content-Type', 'text/csv');
   res.send('sessionId,student,exam,incidentType,severity\nEXAM123,Student A,Exam A,tab_switch,high');
 });
@@ -274,12 +287,12 @@ router.get('/proctor/logs/export', (req, res) => {
 // ==========================================
 
 // GET /exam-config/:examId → Get proctoring config for exam
-router.get('/exam-config/:examId', (req, res) => {
+router.get('/exam-config/:examId', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, config: {} });
 });
 
 // PUT /exam-config/:examId → Save proctoring rule builder config
-router.put('/exam-config/:examId', (req, res) => {
+router.put('/exam-config/:examId', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Proctoring config updated (placeholder)' });
 });
 
@@ -288,12 +301,12 @@ router.put('/exam-config/:examId', (req, res) => {
 // ==========================================
 
 // GET /storage/stats → S3 usage + retention info
-router.get('/storage/stats', (req, res) => {
+router.get('/storage/stats', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, s3UsedBytes: 549755813888, retentionDays: 90 });
 });
 
 // DELETE /storage/purge-snapshots → Purge old exam snapshots (>90 days)
-router.delete('/storage/purge-snapshots', (req, res) => {
+router.delete('/storage/purge-snapshots', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Old screenshots purged successfully (placeholder)' });
 });
 
@@ -302,22 +315,22 @@ router.delete('/storage/purge-snapshots', (req, res) => {
 // ==========================================
 
 // GET /announcements → List announcements
-router.get('/announcements', (req, res) => {
+router.get('/announcements', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, announcements: [] });
 });
 
 // POST /announcements → Create announcement
-router.post('/announcements', (req, res) => {
+router.post('/announcements', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Announcement created' });
 });
 
 // PUT /announcements/:id → Update
-router.put('/announcements/:id', (req, res) => {
+router.put('/announcements/:id', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Announcement updated' });
 });
 
 // DELETE /announcements/:id → Delete
-router.delete('/announcements/:id', (req, res) => {
+router.delete('/announcements/:id', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Announcement deleted' });
 });
 
@@ -326,12 +339,12 @@ router.delete('/announcements/:id', (req, res) => {
 // ==========================================
 
 // GET /timetable/:batchId → Get batch timetable
-router.get('/timetable/:batchId', (req, res) => {
+router.get('/timetable/:batchId', protect, restrictTo('admin', 'superadmin', 'faculty'), (req, res) => {
   res.json({ success: true, timetable: [] });
 });
 
 // PUT /timetable/:batchId → Save drag-drop timetable
-router.put('/timetable/:batchId', (req, res) => {
+router.put('/timetable/:batchId', protect, restrictTo('admin', 'superadmin'), (req, res) => {
   res.json({ success: true, message: 'Timetable saved (placeholder)' });
 });
 
@@ -340,27 +353,27 @@ router.put('/timetable/:batchId', (req, res) => {
 // ==========================================
 
 // GET /live/sessions → All active live sessions
-router.get('/live/sessions', (req, res) => {
+router.get('/live/sessions', protect, restrictTo('admin', 'superadmin', 'faculty'), (req, res) => {
   res.json({ success: true, activeSessions: [] });
 });
 
 // GET /live/sessions/:id → Session detail + participant list
-router.get('/live/sessions/:id', (req, res) => {
+router.get('/live/sessions/:id', protect, restrictTo('admin', 'superadmin', 'faculty'), (req, res) => {
   res.json({ success: true, session: { id: req.params.id, participants: [] } });
 });
 
 // POST /live/sessions/:id/broadcast → Send broadcast message to session
-router.post('/live/sessions/:id/broadcast', (req, res) => {
+router.post('/live/sessions/:id/broadcast', protect, restrictTo('admin', 'superadmin', 'faculty'), (req, res) => {
   res.json({ success: true, message: 'Broadcast sent to live session (placeholder)' });
 });
 
 // POST /live/sessions/:id/poll → Create quick poll
-router.post('/live/sessions/:id/poll', (req, res) => {
+router.post('/live/sessions/:id/poll', protect, restrictTo('admin', 'superadmin', 'faculty'), (req, res) => {
   res.json({ success: true, message: 'Poll created in live session (placeholder)' });
 });
 
 // PUT /live/sessions/:id/mute-all → Mute all participants
-router.put('/live/sessions/:id/mute-all', (req, res) => {
+router.put('/live/sessions/:id/mute-all', protect, restrictTo('admin', 'superadmin', 'faculty'), (req, res) => {
   res.json({ success: true, message: 'Muted all session participants (placeholder)' });
 });
 
