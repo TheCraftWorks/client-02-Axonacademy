@@ -225,10 +225,28 @@
 }
 
 /* Override input select box background colors */
-.admin-portal [class*="bg-[#1A0F45]"] {
+.admin-portal [class*="bg-[#1A0F45]"],
+.admin-portal [class*="bg-[#110924]"] {
   background-color: var(--input) !important;
   color: var(--foreground) !important;
   border-color: var(--border) !important;
+}
+
+.admin-portal select {
+  background-color: var(--card) !important;
+  color: #0B1F3A !important;
+  border-color: var(--border) !important;
+  color-scheme: light;
+}
+
+.admin-portal select option {
+  background-color: #FFFFFF !important;
+  color: #0B1F3A !important;
+}
+
+.admin-portal select:focus {
+  border-color: #F4B400 !important;
+  box-shadow: 0 0 0 2px rgba(244, 180, 0, 0.2);
 }
 
 /* Overrides for border styling */

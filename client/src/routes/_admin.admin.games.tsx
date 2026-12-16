@@ -479,7 +479,7 @@ function AdminGameManagementPage() {
               <select
                 value={analProg}
                 onChange={(e) => setAnalProg(e.target.value)}
-                className="rounded-xl bg-[#110924] border border-cream/15 px-3 py-2 text-xs text-cream outline-none"
+                className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
               >
                 <option value="">All Courses</option>
                 {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
@@ -487,7 +487,7 @@ function AdminGameManagementPage() {
               <select
                 value={analGame}
                 onChange={(e) => setAnalGame(e.target.value)}
-                className="rounded-xl bg-[#110924] border border-cream/15 px-3 py-2 text-xs text-cream outline-none"
+                className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
               >
                 <option value="">All Games</option>
                 <option value="fruit_cutter">Fruit Cutter Quiz</option>
@@ -659,7 +659,7 @@ function AdminGameManagementPage() {
                     min={1}
                     value={bulkLevel}
                     onChange={(e) => setBulkLevel(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-14 rounded bg-[#110924] px-2 py-0.5 text-xs text-cream"
+                    className="w-14 rounded bg-white border border-slate-200 px-2 py-0.5 text-xs font-medium text-[#0B1F3A]"
                     title="Target Level"
                   />
                   <button onClick={() => handleBulkDecision('publish')} className="rounded-full bg-lime text-plum-dark px-3 py-1 font-bold cursor-pointer">
@@ -679,11 +679,11 @@ function AdminGameManagementPage() {
                 placeholder="Search question, topic, source PDF..."
                 className="rounded-xl bg-cream/5 border border-cream/15 px-3 py-2 text-xs text-cream outline-none"
               />
-              <select value={qFilterProg} onChange={(e) => setQFilterProg(e.target.value)} className="rounded-xl bg-[#110924] border border-cream/15 px-3 py-2 text-xs text-cream outline-none">
+              <select value={qFilterProg} onChange={(e) => setQFilterProg(e.target.value)} className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer">
                 <option value="">All Courses</option>
                 {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
               </select>
-              <select value={qFilterStatus} onChange={(e) => setQFilterStatus(e.target.value)} className="rounded-xl bg-[#110924] border border-cream/15 px-3 py-2 text-xs text-cream outline-none">
+              <select value={qFilterStatus} onChange={(e) => setQFilterStatus(e.target.value)} className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer">
                 <option value="all">All Statuses</option>
                 <option value="pending_review">Pending Review ({qStatusSummary.pending_review || 0})</option>
                 <option value="published">Published ({qStatusSummary.published || 0})</option>
@@ -691,7 +691,7 @@ function AdminGameManagementPage() {
                 <option value="rejected">Rejected ({qStatusSummary.rejected || 0})</option>
                 <option value="archived">Hidden / Archived ({qStatusSummary.archived || 0})</option>
               </select>
-              <select value={qFilterSource} onChange={(e) => setQFilterSource(e.target.value)} className="rounded-xl bg-[#110924] border border-cream/15 px-3 py-2 text-xs text-cream outline-none">
+              <select value={qFilterSource} onChange={(e) => setQFilterSource(e.target.value)} className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer">
                 <option value="all">All Sources</option>
                 <option value="ai_pdf">AI Generated (PDF)</option>
                 <option value="student_community">Student Community</option>
@@ -828,7 +828,7 @@ function AdminGameManagementPage() {
                 <select
                   value={pdfProgramId}
                   onChange={(e) => setPdfProgramId(e.target.value)}
-                  className="w-full rounded-xl bg-[#110924] border border-cream/15 px-3 py-2.5 text-cream outline-none"
+                  className="w-full rounded-xl bg-white border border-slate-200 px-3 py-2.5 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
                 >
                   {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
                 </select>
@@ -962,14 +962,14 @@ function AdminGameManagementPage() {
               <select
                 value={lvlProgId}
                 onChange={(e) => setLvlProgId(e.target.value)}
-                className="rounded-xl bg-[#110924] border border-cream/15 px-3 py-2 text-xs text-cream outline-none"
+                className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
               >
                 {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
               </select>
               <select
                 value={lvlGame}
                 onChange={(e) => setLvlGame(e.target.value as GameType)}
-                className="rounded-xl bg-[#110924] border border-cream/15 px-3 py-2 text-xs text-cream outline-none"
+                className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
               >
                 <option value="fruit_cutter">Fruit Cutter Quiz</option>
                 <option value="scoped_shooting">Precision Shooting Quiz (3D)</option>
@@ -1151,7 +1151,7 @@ function AdminGameManagementPage() {
                 <select
                   value={config.defaults.leaderboardVisibility}
                   onChange={(e) => setConfig({ ...config, defaults: { ...config.defaults, leaderboardVisibility: e.target.value } })}
-                  className="w-full rounded-xl bg-[#110924] border border-cream/15 px-3 py-2 text-cream"
+                  className="w-full rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
                 >
                   <option value="full_name">Full Name & Login ID</option>
                   <option value="initials_id">Initials + ID Only (Privacy Safe)</option>
@@ -1217,7 +1217,7 @@ function AdminGameManagementPage() {
                 value={qForm.programId}
                 disabled={Boolean(editingQ)}
                 onChange={(e) => setQForm({ ...qForm, programId: e.target.value })}
-                className="rounded-xl bg-[#110924] border border-cream/15 px-3 py-2"
+                className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
               >
                 {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
               </select>
