@@ -1,8 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router';
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Gamepad2, Trophy, Lock, CheckCircle2, Play,
-  Volume2, VolumeX, Eye, BarChart3, ChevronLeft, Clock, AlertCircle, RefreshCw, BookOpen, ArrowRight
+  Gamepad2, Lock, CheckCircle2, Play,
+  Volume2, VolumeX, Eye, BarChart3, ChevronLeft, Clock, AlertCircle, RefreshCw, BookOpen, ArrowRight, Flame, Check, XCircle
 } from 'lucide-react';
 import {
   gameApi, type GameCatalogEntry, type GameCourseSummary, type GameLevelInfo,
@@ -12,6 +12,7 @@ import { useClassroomStore } from '@/lib/classroomStore';
 import { GameResultScreen } from '@/components/games/GameResultScreen';
 import { FruitCutterLogo, PrecisionShootingLogo, CommunityQuizLogo } from '@/components/games/GameLogos';
 import { StudentCourseProgressSection } from '@/components/games/StudentCourseProgressSection';
+import { gameAudio } from '@/utils/gameAudio';
 import { toast } from 'sonner';
 
 const FruitCutterGame = React.lazy(() =>
@@ -66,6 +67,7 @@ function StudentGameModePage() {
   const [loadingLevels, setLoadingLevels] = useState(false);
   const [tierTab, setTierTab] = useState<string>('all');
   const [briefingLevel, setBriefingLevel] = useState<GameLevelInfo | null>(null);
+  const [instructionsState, setInstructionsState] = useState<{ level: GameLevelInfo; forceNew: boolean } | null>(null);
   const [startingSession, setStartingSession] = useState(false);
 
   // Active gameplay / results state
@@ -123,14 +125,17 @@ function StudentGameModePage() {
     loadCatalog();
   }, []);
 
-  const loadLevels = useCallback(async (gType: GameType, progId: string) => {
-    if (!progId) return;
+  const loadLevels = useCallback(async (gType: GameType, progId: string): Promise<GameLevelInfo[]> => {
+    if (!progId) return [];
     setLoadingLevels(true);
     try {
       const res = await gameApi.getLevels(gType, progId);
-      setLevels(res.levels || []);
+      const list = res.levels || [];
+      setLevels(list);
+      return list;
     } catch (err: any) {
       toast.error(err?.message || 'Failed to load levels');
+      return [];
     } finally {
       setLoadingLevels(false);
     }
@@ -178,6 +183,7 @@ function StudentGameModePage() {
         forceNew,
       });
       setBriefingLevel(null);
+      setInstructionsState(null);
       setCompletedResult(null);
       setActiveSession(res.session);
       setMode('playing');
@@ -189,6 +195,33 @@ function StudentGameModePage() {
     } finally {
       setStartingSession(false);
     }
+  };
+
+  const openLevelInstructions = (lvl: GameLevelInfo, forceNew = false) => {
+    setBriefingLevel(null);
+    setInstructionsState({ level: lvl, forceNew });
+  };
+
+  const handleOpenNextLevelPopup = async (nextNum: number) => {
+    let target = levels.find((l) => l.levelNumber === nextNum && l.unlocked);
+    if (!target) {
+      const fresh = await loadLevels(selectedGame, selectedCourseId);
+      target = fresh.find((l) => l.levelNumber === nextNum);
+    }
+    setMode('level_map');
+    if (target) {
+      setBriefingLevel(target);
+    } else {
+      toast.info(`Level ${nextNum} is not configured yet.`);
+    }
+  };
+
+  const handleGameCompleted = (result: SessionResultReview) => {
+    setActiveSession(null);
+    setCompletedResult(result);
+    setMode('result');
+    loadLevels(selectedGame, selectedCourseId);
+    loadCatalog();
   };
 
   const currentCourse = useMemo(
@@ -261,12 +294,7 @@ function StudentGameModePage() {
             onToggleSound={toggleSound}
             reducedMotion={reducedMotion}
             onToggleReducedMotion={toggleReducedMotion}
-            onCompleted={(result: SessionResultReview) => {
-              setCompletedResult(result);
-              setMode('result');
-              loadLevels(selectedGame, selectedCourseId);
-              loadCatalog();
-            }}
+            onCompleted={handleGameCompleted}
             onExit={() => {
               setActiveSession(null);
               setMode('level_map');
@@ -287,12 +315,7 @@ function StudentGameModePage() {
             onToggleSound={toggleSound}
             reducedMotion={reducedMotion}
             onToggleReducedMotion={toggleReducedMotion}
-            onCompleted={(result: SessionResultReview) => {
-              setCompletedResult(result);
-              setMode('result');
-              loadLevels(selectedGame, selectedCourseId);
-              loadCatalog();
-            }}
+            onCompleted={handleGameCompleted}
             onExit={() => {
               setActiveSession(null);
               setMode('level_map');
@@ -303,20 +326,14 @@ function StudentGameModePage() {
       );
     }
 
-    // Community 50+ Level Mode uses shared Fruit-style clean interactive MCQ or dedicated session card runner:
-    // Reuse FruitCutter/Clean Quiz Runner -> clean interactive MCQ card runner right here for Community Levels!
+    // Community 50+ Level Mode clean interactive MCQ runner
     return (
       <CommunityLevelRunner
         session={activeSession}
         courseTitle={currentCourse?.title || 'Course'}
         soundEnabled={soundEnabled}
         onToggleSound={toggleSound}
-        onCompleted={(result) => {
-          setCompletedResult(result);
-          setMode('result');
-          loadLevels('community', selectedCourseId);
-          loadCatalog();
-        }}
+        onCompleted={handleGameCompleted}
         onExit={() => {
           setActiveSession(null);
           setMode('level_map');
@@ -333,9 +350,21 @@ function StudentGameModePage() {
         result={completedResult}
         courseTitle={currentCourse?.title || 'Course'}
         levels={levels}
-        onRetry={() => launchLevelSession(completedResult.levelNumber, true)}
-        onNextLevel={(nextNum) => launchLevelSession(nextNum, true)}
-        onBackToMap={() => setMode('level_map')}
+        onRetry={() => {
+          const retryLvl = levels.find((l) => l.levelNumber === completedResult.levelNumber);
+          if (retryLvl) {
+            setCompletedResult(null);
+            setMode('level_map');
+            openLevelInstructions(retryLvl, true);
+          } else {
+            launchLevelSession(completedResult.levelNumber, true);
+          }
+        }}
+        onNextLevel={handleOpenNextLevelPopup}
+        onBackToMap={() => {
+          setMode('level_map');
+          loadLevels(selectedGame, selectedCourseId);
+        }}
       />
     );
   }
@@ -893,71 +922,264 @@ function StudentGameModePage() {
         </div>
       )}
 
-      {/* ── PRE-PLAY LEVEL BRIEFING MODAL ─────────────────────────────────────── */}
+      {/* ── STEP 4: PRE-PLAY LEVEL INFORMATION POPUP ──────────────────────────── */}
       {briefingLevel && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="max-w-md w-full rounded-3xl bg-[#0B1437] border border-white/15 p-6 text-white shadow-2xl space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="rounded-full bg-[#F4B400]/20 text-[#F4B400] px-3 py-1 text-xs font-bold">
-                {briefingLevel.tierLabel}
-              </span>
-              <button onClick={() => setBriefingLevel(null)} className="text-white/60 hover:text-white text-sm cursor-pointer">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+          onClick={() => setBriefingLevel(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-3xl bg-[#0B1437] border border-white/15 p-6 text-white shadow-2xl space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-[#F4B400] text-[#0B1437] px-3 py-0.5 text-xs font-black">
+                    Level {briefingLevel.levelNumber}
+                  </span>
+                  <span className="rounded-full bg-white/10 text-sky-200 px-3 py-0.5 text-xs font-bold">
+                    {briefingLevel.tierLabel}
+                  </span>
+                  {briefingLevel.passed && (
+                    <span className="rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 px-2.5 py-0.5 text-[11px] font-bold inline-flex items-center gap-1">
+                      <CheckCircle2 className="h-3 w-3" /> Passed
+                    </span>
+                  )}
+                </div>
+                <h3 className="font-display text-2xl font-extrabold pt-1">{briefingLevel.title}</h3>
+                <p className="text-xs sm:text-sm text-white/75">{briefingLevel.description}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBriefingLevel(null)}
+                className="rounded-full bg-white/10 hover:bg-white/20 px-3 py-1.5 text-white/80 text-xs font-bold cursor-pointer shrink-0"
+              >
                 Close
               </button>
             </div>
-            <div>
-              <h3 className="font-display text-2xl font-extrabold">{briefingLevel.title}</h3>
-              <p className="text-xs sm:text-sm text-white/75 mt-1">{briefingLevel.description}</p>
-            </div>
 
-            <div className="grid grid-cols-3 gap-2 rounded-2xl bg-white/10 p-3 text-center text-xs">
-              <div>
-                <div className="text-white/60">Questions</div>
-                <div className="font-bold text-base">{briefingLevel.questionsRequired}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-2xl bg-white/10 border border-white/10 p-3.5 text-xs">
+              <div className="rounded-xl bg-black/20 p-2.5">
+                <div className="text-white/55 text-[10px] uppercase tracking-wider">Level Number</div>
+                <div className="font-display font-extrabold text-base mt-0.5">#{briefingLevel.levelNumber}</div>
               </div>
-              <div>
-                <div className="text-white/60">Timer</div>
-                <div className="font-bold text-base">
+              <div className="rounded-xl bg-black/20 p-2.5">
+                <div className="text-white/55 text-[10px] uppercase tracking-wider">Difficulty</div>
+                <div className="font-bold text-sm mt-0.5 text-sky-200 leading-tight">{briefingLevel.difficultyFocus || briefingLevel.tierLabel}</div>
+              </div>
+              <div className="rounded-xl bg-black/20 p-2.5">
+                <div className="text-white/55 text-[10px] uppercase tracking-wider">Questions</div>
+                <div className="font-display font-extrabold text-base mt-0.5">{briefingLevel.questionsRequired}</div>
+              </div>
+              <div className="rounded-xl bg-black/20 p-2.5">
+                <div className="text-white/55 text-[10px] uppercase tracking-wider">Time Limit</div>
+                <div className="font-display font-extrabold text-base mt-0.5">
                   {briefingLevel.timePerQuestionSec > 0 ? `${briefingLevel.timePerQuestionSec}s / Q` : 'Untimed'}
                 </div>
               </div>
-              <div>
-                <div className="text-white/60">To Pass</div>
-                <div className="font-bold text-base text-[#C5F542]">
-                  {briefingLevel.passMarkCount}/{briefingLevel.questionsRequired}
+              <div className="rounded-xl bg-black/20 p-2.5 col-span-2 sm:col-span-2">
+                <div className="text-white/55 text-[10px] uppercase tracking-wider">Passing Criteria</div>
+                <div className="font-display font-extrabold text-base mt-0.5 text-[#C5F542]">
+                  {briefingLevel.passMarkCount} / {briefingLevel.questionsRequired} correct to unlock Level {briefingLevel.levelNumber + 1}
                 </div>
               </div>
             </div>
 
-            <div className="rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 text-xs text-white/80">
-              {games.find((g) => g.gameType === selectedGame)?.controlsHint}
-            </div>
-
-            {!briefingLevel.isContentReady ? (
-              <div className="rounded-xl bg-amber-500/20 border border-amber-400/40 p-3 text-xs text-amber-200">
-                This level needs {briefingLevel.questionsRequired} verified questions to start (currently{' '}
-                {briefingLevel.availableQuestionCount} approved). Staff/Admin can approve or generate questions from course PDFs.
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-2.5 pt-2">
-                {briefingLevel.activeSessionId && (
-                  <button
-                    disabled={startingSession}
-                    onClick={() => launchLevelSession(briefingLevel.levelNumber, false)}
-                    className="flex-1 rounded-full bg-[#2D9CDB] text-white py-3 text-sm font-extrabold cursor-pointer"
-                  >
-                    Resume Session
-                  </button>
-                )}
-                <button
-                  disabled={startingSession}
-                  onClick={() => launchLevelSession(briefingLevel.levelNumber, Boolean(briefingLevel.activeSessionId))}
-                  className="flex-1 rounded-full bg-[#C5F542] text-[#0B1437] py-3 text-sm font-extrabold cursor-pointer"
-                >
-                  {startingSession ? 'Preparing...' : briefingLevel.activeSessionId ? 'Start Fresh' : `Play Level ${briefingLevel.levelNumber}`}
-                </button>
+            {briefingLevel.progress && briefingLevel.progress.attemptsCount > 0 && (
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/25 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 text-emerald-100">
+                <span>
+                  Best Score: <strong>{briefingLevel.progress.bestScore}/{briefingLevel.questionsRequired}</strong> ({briefingLevel.progress.bestAccuracy}%)
+                </span>
+                <span>Attempts: <strong>{briefingLevel.progress.attemptsCount}</strong></span>
               </div>
             )}
+
+            {!briefingLevel.isContentReady && (
+              <div className="rounded-xl bg-amber-500/20 border border-amber-400/40 p-3.5 text-xs text-amber-100 space-y-1">
+                <div className="font-bold text-amber-300">More Verified Questions Needed</div>
+                <p>
+                  Level {briefingLevel.levelNumber} requires <strong>{briefingLevel.questionsRequired}</strong> approved questions for{' '}
+                  <strong>{currentCourse?.title}</strong> (currently <strong>{briefingLevel.availableQuestionCount}</strong> ready
+                  {typeof briefingLevel.pendingApprovalCount === 'number' && briefingLevel.pendingApprovalCount > 0
+                    ? ` · ${briefingLevel.pendingApprovalCount} awaiting Staff/Admin approval`
+                    : ''}
+                  ). Ask your Staff/Admin to approve or import questions from course PDFs.
+                </p>
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                id="btn-cancel-level"
+                type="button"
+                onClick={() => setBriefingLevel(null)}
+                className="rounded-full bg-white/10 hover:bg-white/20 text-white px-5 py-3 text-sm font-bold cursor-pointer"
+              >
+                Cancel / Back
+              </button>
+
+              {briefingLevel.isContentReady ? (
+                briefingLevel.activeSessionId ? (
+                  <>
+                    <button
+                      id="btn-resume-level"
+                      type="button"
+                      disabled={startingSession}
+                      onClick={() => openLevelInstructions(briefingLevel, false)}
+                      className="rounded-full bg-[#2D9CDB] hover:brightness-110 text-white px-5 py-3 text-sm font-extrabold cursor-pointer"
+                    >
+                      Resume ({briefingLevel.activeAnsweredCount}/{briefingLevel.questionsRequired})
+                    </button>
+                    <button
+                      id="btn-start-playing"
+                      type="button"
+                      disabled={startingSession}
+                      onClick={() => openLevelInstructions(briefingLevel, true)}
+                      className="inline-flex items-center justify-center gap-2 rounded-full bg-[#C5F542] hover:brightness-105 text-[#0B1437] px-6 py-3 text-sm font-black shadow-lg cursor-pointer"
+                    >
+                      <Play className="h-4 w-4 fill-current" /> START PLAYING
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    id="btn-start-playing"
+                    type="button"
+                    disabled={startingSession}
+                    onClick={() => openLevelInstructions(briefingLevel, false)}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-full bg-[#C5F542] hover:brightness-105 text-[#0B1437] px-7 py-3 text-sm font-black shadow-lg cursor-pointer"
+                  >
+                    <Play className="h-4 w-4 fill-current" /> START PLAYING
+                  </button>
+                )
+              ) : (
+                <button
+                  id="btn-start-playing"
+                  type="button"
+                  disabled
+                  className="inline-flex items-center justify-center gap-2 rounded-full bg-white/10 text-white/45 px-6 py-3 text-sm font-extrabold cursor-not-allowed"
+                >
+                  <Lock className="h-4 w-4" /> START PLAYING (Needs {briefingLevel.questionsRequired - briefingLevel.availableQuestionCount} More Qs)
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── STEP 5: GAME INSTRUCTIONS SCREEN (Timer does NOT start yet!) ───────── */}
+      {instructionsState && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          onClick={() => {
+            if (!startingSession) setInstructionsState(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-3xl bg-gradient-to-br from-[#0B1437] via-[#131F4E] to-[#1A1038] border border-white/15 p-6 text-white shadow-2xl space-y-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200 px-3 py-1 text-xs font-bold">
+                How to Play · Level {instructionsState.level.levelNumber}
+              </span>
+              <span className="rounded-full bg-white/10 text-[#F4B400] px-3 py-1 text-[11px] font-bold">
+                {currentCourse?.title}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3.5">
+              {selectedGame === 'fruit_cutter' ? (
+                <FruitCutterLogo className="h-14 w-14 shrink-0" />
+              ) : selectedGame === 'scoped_shooting' ? (
+                <PrecisionShootingLogo className="h-14 w-14 shrink-0" />
+              ) : (
+                <CommunityQuizLogo className="h-14 w-14 shrink-0" />
+              )}
+              <div>
+                <h3 className="font-display text-2xl font-extrabold">
+                  {selectedGame === 'fruit_cutter'
+                    ? 'Fruit Cutter Quiz Instructions'
+                    : selectedGame === 'scoped_shooting'
+                      ? 'Precision Shooting Quiz Instructions'
+                      : 'Community Quiz Instructions'}
+                </h3>
+                <p className="text-xs text-white/70 mt-0.5">
+                  {instructionsState.level.activeSessionId && !instructionsState.forceNew
+                    ? 'Your session resumes right where you left off.'
+                    : 'Timer starts only when you click Start Game below.'}
+                </p>
+              </div>
+            </div>
+
+            <ul className="space-y-2.5 text-xs sm:text-sm text-white/90">
+              {(selectedGame === 'fruit_cutter'
+                ? [
+                    'Read the question displayed at the top of the arena.',
+                    'Four rising fruits (Orange, Apple, Banana, Mango) carry options A, B, C, and D.',
+                    'Swipe with your finger on mobile or drag with your mouse across the correct fruit to slice it.',
+                    'Only your first slice counts per question — score +1 for each correct slice.',
+                  ]
+                : selectedGame === 'scoped_shooting'
+                  ? [
+                      'Study the question and options A–D first, then click "Start Shooting in 3D Arena".',
+                      'Aim manually with your mouse (desktop), finger drag or D-pad (mobile), or arrow keys.',
+                      'Toggle Scope View to zoom in clearly on distant boards A, B, C, and D — zero auto-aim.',
+                      'Click, tap, press Space, or hit Fire Shot to shoot the targeted board; misses let you aim again.',
+                    ]
+                  : [
+                      'Each question comes from your selected course’s approved Community & Question Bank pool.',
+                      'Read the question carefully and tap or click one option (A, B, C, or D).',
+                      'Instant feedback and explanations appear after each answer before moving on.',
+                      `Answer at least ${instructionsState.level.passMarkCount}/${instructionsState.level.questionsRequired} correctly to unlock Level ${instructionsState.level.levelNumber + 1}.`,
+                    ]
+              ).map((tip, idx) => (
+                <li key={idx} className="flex items-start gap-2.5 rounded-xl bg-white/8 border border-white/10 px-3.5 py-2.5">
+                  <span className="grid h-5 w-5 place-items-center rounded-full bg-[#C5F542] text-[#0B1437] text-[11px] font-black shrink-0 mt-0.5">
+                    {idx + 1}
+                  </span>
+                  <span className="leading-snug">{tip}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="rounded-xl bg-amber-500/15 border border-amber-400/30 px-3.5 py-2.5 text-xs text-amber-100 flex items-center gap-2">
+              <Clock className="h-4 w-4 text-[#F4B400] shrink-0" />
+              <span>
+                {instructionsState.level.timePerQuestionSec > 0
+                  ? `${instructionsState.level.timePerQuestionSec}s per question · Pass mark: ${instructionsState.level.passMarkCount}/${instructionsState.level.questionsRequired}`
+                  : `Untimed · Pass mark: ${instructionsState.level.passMarkCount}/${instructionsState.level.questionsRequired}`}
+              </span>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                id="btn-instructions-back"
+                type="button"
+                disabled={startingSession}
+                onClick={() => {
+                  const lvl = instructionsState.level;
+                  setInstructionsState(null);
+                  setBriefingLevel(lvl);
+                }}
+                className="rounded-full bg-white/10 hover:bg-white/20 text-white px-5 py-3 text-sm font-bold cursor-pointer disabled:opacity-50"
+              >
+                Back
+              </button>
+              <button
+                id="btn-instructions-start"
+                type="button"
+                disabled={startingSession}
+                onClick={() => launchLevelSession(instructionsState.level.levelNumber, instructionsState.forceNew)}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-full bg-[#C5F542] hover:brightness-105 text-[#0B1437] px-7 py-3 text-sm font-black shadow-lg cursor-pointer disabled:opacity-60"
+              >
+                {startingSession ? (
+                  <><RefreshCw className="h-4 w-4 animate-spin" /> Starting...</>
+                ) : (
+                  <><Check className="h-4 w-4" /> Continue &amp; Start Game</>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -983,22 +1205,58 @@ function CommunityLevelRunner({
 }) {
   const [session, setSession] = useState(initSession);
   const [feedback, setFeedback] = useState<any>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [combo, setCombo] = useState(0);
+  const [finalizing, setFinalizing] = useState(false);
+  const [finalizeError, setFinalizeError] = useState<string | null>(null);
   const [timeLeft, setTimeLeft] = useState(initSession.currentQuestion?.remainingSec ?? initSession.settingsSnapshot.timePerQuestionSec);
   const lockRef = React.useRef(false);
   const qStartRef = React.useRef(Date.now());
+  const mountedRef = React.useRef(true);
+  const advanceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const q = session.currentQuestion;
   const limit = session.settingsSnapshot.timePerQuestionSec;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     lockRef.current = false;
     qStartRef.current = Date.now();
     setFeedback(null);
+    setSubmitting(false);
+    setFinalizeError(null);
     if (q) setTimeLeft(q.remainingSec ?? limit);
-  }, [q?.questionId]);
+  }, [q?.questionId, limit]);
+
+  const finalizeCommunitySession = useCallback(async () => {
+    setFinalizing(true);
+    setFinalizeError(null);
+    try {
+      const comp = await gameApi.completeSession(session._id);
+      if (!mountedRef.current) return;
+      gameAudio.levelComplete(soundEnabled, comp.result.score.passed);
+      onCompleted(comp.result);
+    } catch (err: any) {
+      if (!mountedRef.current) return;
+      const msg = err?.message || 'Failed to save level results';
+      setFinalizeError(msg);
+      toast.error(msg);
+    } finally {
+      if (mountedRef.current) setFinalizing(false);
+    }
+  }, [session._id, soundEnabled, onCompleted]);
 
   const submitOpt = useCallback(async (optId: string | null, isTimeout = false) => {
     if (!q || lockRef.current) return;
     lockRef.current = true;
+    setSubmitting(true);
+    setFinalizeError(null);
     try {
       const res = await gameApi.submitAnswer(session._id, {
         questionId: q.questionId,
@@ -1007,23 +1265,36 @@ function CommunityLevelRunner({
         idempotencyKey: `${session._id}:${q.questionId}`,
         isTimeout,
       });
+      if (!mountedRef.current) return;
       setFeedback(res);
-      setTimeout(async () => {
+      if (res.isCorrect) {
+        const nextCombo = combo + 1;
+        setCombo(nextCombo);
+        gameAudio.correctChime(soundEnabled, nextCombo);
+      } else {
+        setCombo(0);
+        gameAudio.wrongBuzz(soundEnabled);
+      }
+      if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = setTimeout(async () => {
+        if (!mountedRef.current) return;
         if (res.isLastQuestion || !res.session.currentQuestion) {
-          const comp = await gameApi.completeSession(session._id);
-          onCompleted(comp.result);
+          await finalizeCommunitySession();
         } else {
           setSession(res.session);
         }
-      }, 1500);
+      }, res.isCorrect ? 1300 : 2000);
     } catch (err: any) {
+      if (!mountedRef.current) return;
       toast.error(err?.message || 'Error saving answer');
       lockRef.current = false;
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
     }
-  }, [q, session._id, onCompleted]);
+  }, [q, session._id, combo, soundEnabled, finalizeCommunitySession]);
 
   useEffect(() => {
-    if (!q || limit <= 0 || feedback) return;
+    if (!q || limit <= 0 || feedback || lockRef.current) return;
     const t = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
@@ -1037,66 +1308,131 @@ function CommunityLevelRunner({
     return () => clearInterval(t);
   }, [q?.questionId, limit, feedback, submitOpt]);
 
-  if (!q) return null;
+  if (!q) {
+    return (
+      <div className="rounded-3xl bg-[#0B1437] border border-white/15 p-10 text-center text-white space-y-3">
+        <p className="text-sm text-white/75">{finalizeError || 'Finalizing Community Quiz level results...'}</p>
+        {finalizeError && (
+          <button
+            type="button"
+            disabled={finalizing}
+            onClick={finalizeCommunitySession}
+            className="rounded-full bg-[#F4B400] text-[#0B1437] px-5 py-2 text-xs font-extrabold cursor-pointer"
+          >
+            {finalizing ? 'Saving...' : 'Retry Results'}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const timerPct = limit > 0 ? Math.max(0, Math.min(100, (timeLeft / limit) * 100)) : 100;
 
   return (
-    <div className="rounded-3xl bg-[#0B1437] border border-white/15 p-6 text-white space-y-5 shadow-2xl">
-      <div className="flex items-center justify-between gap-2">
-        <button onClick={onExit} className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold cursor-pointer">
-          <ChevronLeft className="h-3.5 w-3.5" /> Level Map
-        </button>
-        <div className="text-xs font-bold text-[#F4B400]">{courseTitle} · Community Level {session.levelNumber} · Q {q.index + 1}/{q.totalQuestions}</div>
-        <div className="flex items-center gap-2">
-          <span className="rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-300">Score: {session.correctCount}</span>
-          {limit > 0 && <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-mono font-bold">{timeLeft}s</span>}
-          <button onClick={onToggleSound} className="rounded-full bg-white/10 p-2 cursor-pointer">
-            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+    <div className="rounded-3xl bg-[#0B1437] border border-white/15 overflow-hidden text-white shadow-2xl">
+      <div className="p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button onClick={onExit} className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/20 px-3.5 py-1.5 text-xs font-bold cursor-pointer">
+            <ChevronLeft className="h-3.5 w-3.5" /> Level Map
           </button>
-        </div>
-      </div>
-
-      {q.creatorSnapshot?.name && (
-        <div className="text-xs text-white/70">
-          Contributed by <strong>{q.creatorSnapshot.name}</strong> ({q.creatorSnapshot.loginId}) · {q.creatorSnapshot.role}
-        </div>
-      )}
-
-      <h2 className="text-lg sm:text-xl font-bold leading-relaxed">{q.questionText}</h2>
-
-      <div className="grid sm:grid-cols-2 gap-3">
-        {q.options.map((opt) => {
-          const isPicked = feedback?.selectedOptionId === opt.optionId;
-          const isRight = feedback?.correctOptionId === opt.optionId;
-          return (
-            <button
-              key={opt.optionId}
-              disabled={Boolean(feedback)}
-              onClick={() => submitOpt(opt.optionId)}
-              className={`rounded-2xl border p-4 text-left flex items-start gap-3 transition-all cursor-pointer ${
-                feedback
-                  ? isRight
-                    ? 'border-[#C5F542] bg-emerald-900/60'
-                    : isPicked
-                      ? 'border-rose-400 bg-rose-900/60'
-                      : 'border-white/10 bg-white/5 opacity-60'
-                  : 'border-white/15 bg-white/8 hover:border-[#F4B400] hover:bg-white/15'
-              }`}
-            >
-              <span className="grid h-7 w-7 place-items-center rounded-full bg-[#F4B400] text-[#0B1437] text-xs font-black shrink-0">
-                {opt.displayLabel}
+          <div className="text-xs font-bold text-[#F4B400]">
+            {courseTitle} · Community Level {session.levelNumber} · Q {q.index + 1}/{q.totalQuestions}
+            <span className="text-sky-300 ml-2">Left: {Math.max(0, q.totalQuestions - q.index - (feedback ? 1 : 0))}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-extrabold ${
+              combo >= 2 ? 'bg-orange-500/25 border-orange-400/50 text-orange-300' : 'bg-white/10 border-white/15 text-white/80'
+            }`}>
+              <Flame className="h-3.5 w-3.5" /> {combo}x
+            </span>
+            <span className="rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-300">Score: {session.correctCount}</span>
+            {limit > 0 && (
+              <span className={`rounded-full px-3 py-1 text-xs font-mono font-bold border ${
+                timeLeft <= 7 ? 'bg-rose-500/25 border-rose-400 text-rose-200 animate-pulse' : 'bg-white/10 border-white/15'
+              }`}>
+                {timeLeft}s
               </span>
-              <span className="text-sm font-medium leading-snug break-words">{opt.text}</span>
+            )}
+            <button onClick={onToggleSound} className="rounded-full bg-white/10 hover:bg-white/20 p-2 cursor-pointer" title={soundEnabled ? 'Mute' : 'Unmute'}>
+              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4 text-white/50" />}
             </button>
-          );
-        })}
-      </div>
-
-      {feedback && (
-        <div className={`rounded-2xl border p-4 text-xs sm:text-sm ${feedback.isCorrect ? 'border-emerald-400 bg-emerald-950/70' : 'border-rose-400 bg-rose-950/70'}`}>
-          <div className="font-bold">{feedback.isCorrect ? 'Correct! +1 Mark' : `Incorrect — Correct Option: ${feedback.correctLabel}`}</div>
-          {feedback.explanation && <p className="mt-1 opacity-90">{feedback.explanation}</p>}
+          </div>
         </div>
-      )}
+
+        {limit > 0 && (
+          <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-500 ${timeLeft <= 7 ? 'bg-rose-500' : 'bg-gradient-to-r from-[#C5F542] to-[#F4B400]'}`}
+              style={{ width: `${timerPct}%` }}
+            />
+          </div>
+        )}
+
+        {q.creatorSnapshot?.name && (
+          <div className="text-xs text-white/70">
+            Contributed by <strong>{q.creatorSnapshot.name}</strong> ({q.creatorSnapshot.loginId}) · {q.creatorSnapshot.role}
+          </div>
+        )}
+
+        <h2 className="text-lg sm:text-xl font-bold leading-relaxed break-words">{q.questionText}</h2>
+
+        <div className="grid sm:grid-cols-2 gap-3">
+          {q.options.map((opt) => {
+            const isPicked = feedback?.selectedOptionId === opt.optionId;
+            const isRight = feedback?.correctOptionId === opt.optionId;
+            return (
+              <button
+                key={opt.optionId}
+                type="button"
+                disabled={Boolean(feedback) || submitting}
+                onClick={() => submitOpt(opt.optionId)}
+                className={`rounded-2xl border p-4 text-left flex items-start gap-3 transition-all ${
+                  feedback
+                    ? isRight
+                      ? 'border-[#C5F542] bg-emerald-900/60'
+                      : isPicked
+                        ? 'border-rose-400 bg-rose-900/60'
+                        : 'border-white/10 bg-white/5 opacity-60'
+                    : 'border-white/15 bg-white/8 hover:border-[#F4B400] hover:bg-white/15 cursor-pointer disabled:opacity-60'
+                }`}
+              >
+                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#F4B400] text-[#0B1437] text-xs font-black shrink-0">
+                  {opt.displayLabel}
+                </span>
+                <span className="text-sm font-medium leading-snug break-words">{opt.text}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {feedback && (
+          <div className={`rounded-2xl border p-4 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-3 ${
+            feedback.isCorrect ? 'border-emerald-400 bg-emerald-950/70' : 'border-rose-400 bg-rose-950/70'
+          }`}>
+            <div className="space-y-1 flex-1 min-w-[200px]">
+              <div className="font-bold flex items-center gap-1.5">
+                {feedback.isCorrect ? (
+                  <><CheckCircle2 className="h-4 w-4 text-[#C5F542]" /> Correct! +1 Mark</>
+                ) : (
+                  <><XCircle className="h-4 w-4 text-rose-300" /> {feedback.outcome === 'timeout' ? `Time's Up! Correct Option: ${feedback.correctLabel}` : `Incorrect — Correct Option: ${feedback.correctLabel}`}</>
+                )}
+              </div>
+              {feedback.explanation && <p className="opacity-90">{feedback.explanation}</p>}
+              {finalizeError && <p className="text-amber-200">{finalizeError}</p>}
+            </div>
+            {finalizeError && (
+              <button
+                type="button"
+                disabled={finalizing}
+                onClick={finalizeCommunitySession}
+                className="rounded-full bg-[#F4B400] text-[#0B1437] px-4 py-2 text-xs font-extrabold cursor-pointer shrink-0"
+              >
+                {finalizing ? 'Saving...' : 'Retry Results'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

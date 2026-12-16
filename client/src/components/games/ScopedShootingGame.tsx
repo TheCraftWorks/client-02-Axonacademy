@@ -68,9 +68,11 @@ export function ScopedShootingGame({
   const [missBanner, setMissBanner] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<AnswerSubmitResult | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [finalizing, setFinalizing] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const fireShotRef = useRef<() => void>(() => {});
   const answerLockRef = useRef(false);
   const questionStartMsRef = useRef<number>(Date.now());
   const stageRef = useRef<Stage>(stage);
@@ -96,6 +98,7 @@ export function ScopedShootingGame({
   const recoilRef = useRef<number>(0);
   const animStateRef = useRef<CharacterAnimState>('idle');
   const introProgressRef = useRef<number>(0);
+  const introStartMsRef = useRef<number>(0);
   const camFovRef = useRef<number>(56);
   const camPosRef = useRef<THREE.Vector3>(new THREE.Vector3(-6, 9, 18));
   const lookPosRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 4.5, -42));
@@ -190,9 +193,9 @@ export function ScopedShootingGame({
     }
   }, [currentQ, session._id]);
 
-  // Countdown timer across active question lifecycle
+  // Countdown timer across active question lifecycle (pauses during brief 3D camera intro)
   useEffect(() => {
-    if (!currentQ || timeLimit <= 0 || feedback || answerLockRef.current) return;
+    if (!currentQ || timeLimit <= 0 || feedback || answerLockRef.current || stage === 'intro') return;
     const id = setInterval(() => {
       setTimeLeftSec((prev) => {
         if (prev <= 1) {
@@ -204,7 +207,7 @@ export function ScopedShootingGame({
       });
     }, 1000);
     return () => clearInterval(id);
-  }, [currentQ?.questionId, timeLimit, feedback, submitBoardAnswer]);
+  }, [currentQ?.questionId, timeLimit, feedback, stage, submitBoardAnswer]);
 
   // Enter 3D Arena handler
   const handleStartShooting = () => {
@@ -217,6 +220,7 @@ export function ScopedShootingGame({
       setStage('aiming');
     } else {
       introProgressRef.current = 0;
+      introStartMsRef.current = performance.now();
       animStateRef.current = 'ready';
       setStage('intro');
     }
@@ -330,7 +334,8 @@ export function ScopedShootingGame({
 
       // Camera State Machine (Stages 2, 3, 4, 5)
       if (stageRef.current === 'intro') {
-        introProgressRef.current = Math.min(1, introProgressRef.current + dt * 0.9);
+        const elapsedIntro = introStartMsRef.current > 0 ? (performance.now() - introStartMsRef.current) / 1000 : 1;
+        introProgressRef.current = Math.min(1, Math.max(introProgressRef.current + dt * 0.9, elapsedIntro / 1.0));
         const tSmooth = 1 - Math.pow(1 - introProgressRef.current, 3);
         const startPos = new THREE.Vector3(-6, 9, 18);
         const endPos = new THREE.Vector3(0.55, 2.35, 3.8);
@@ -449,13 +454,13 @@ export function ScopedShootingGame({
     };
   }, [stage === 'question', currentQ?.questionId, highQuality]);
 
-  // Keyboard bindings for desktop accessibility
+  // Keyboard bindings for desktop accessibility (uses ref so listener attaches once)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       keysHeldRef.current.add(e.code);
       if (stageRef.current === 'aiming' && (e.code === 'Space' || e.code === 'KeyF')) {
         e.preventDefault();
-        fireShot();
+        fireShotRef.current();
       }
     };
     const onKeyUp = (e: KeyboardEvent) => keysHeldRef.current.delete(e.code);
@@ -465,7 +470,7 @@ export function ScopedShootingGame({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  });
+  }, []);
 
   const spawnBurst = (pos: THREE.Vector3, colorHex: number, count = 16) => {
     const scene = sceneRef.current;
@@ -555,6 +560,7 @@ export function ScopedShootingGame({
       });
     }
   }, [submitting, submitBoardAnswer]);
+  fireShotRef.current = fireShot;
 
   const handleToggleScope = () => {
     const next: ViewMode = viewMode === 'scope' ? 'third_person' : 'scope';
@@ -563,8 +569,9 @@ export function ScopedShootingGame({
   };
 
   const handleContinueNext = async () => {
-    if (!feedback) return;
+    if (!feedback || finalizing) return;
     if (feedback.isLastQuestion || !feedback.session.currentQuestion) {
+      setFinalizing(true);
       try {
         const comp = await gameApi.completeSession(session._id);
         gameAudio.stopAmbient();
@@ -572,6 +579,8 @@ export function ScopedShootingGame({
         onCompleted(comp.result);
       } catch (err: any) {
         toast.error(err?.message || 'Error finalizing level results');
+      } finally {
+        setFinalizing(false);
       }
     } else {
       setSession(feedback.session);
@@ -842,20 +851,22 @@ export function ScopedShootingGame({
           </div>
 
           {/* 3D WebGL Arena Viewport */}
-          <div
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerUp={handleCanvasPointerUp}
-            onWheel={handleWheel}
-            className="relative w-full h-[460px] sm:h-[540px] overflow-hidden touch-none cursor-crosshair bg-[#060D24]"
-          >
+          <div className="relative w-full h-[460px] sm:h-[540px] overflow-hidden touch-none cursor-crosshair bg-[#060D24]">
             {webglError ? (
               <div className="h-full grid place-items-center p-6 text-center space-y-4">
                 <Monitor className="h-10 w-10 text-sky-400 mx-auto" />
                 <p className="text-sm text-white/80 max-w-md">{webglError}</p>
               </div>
             ) : (
-              <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+              <div
+                ref={mountRef}
+                onPointerDown={handleCanvasPointerDown}
+                onPointerMove={handleCanvasPointerMove}
+                onPointerUp={handleCanvasPointerUp}
+                onPointerCancel={() => { dragPtrRef.current = null; }}
+                onWheel={handleWheel}
+                className="absolute inset-0 w-full h-full touch-none"
+              />
             )}
 
             {/* Central Crosshair & Optical Sniper Scope Overlay */}
@@ -1020,10 +1031,11 @@ export function ScopedShootingGame({
                   <button
                     id="btn-continue-next"
                     type="button"
+                    disabled={finalizing}
                     onClick={handleContinueNext}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F4B400] hover:brightness-105 text-[#0B1437] px-5 py-2.5 text-xs sm:text-sm font-black shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F4B400] hover:brightness-105 text-[#0B1437] px-5 py-2.5 text-xs sm:text-sm font-black shrink-0 cursor-pointer disabled:opacity-60"
                   >
-                    {feedback.isLastQuestion ? 'View Final Score' : 'Continue'}
+                    {finalizing ? 'Saving Results...' : feedback.isLastQuestion ? 'View Final Score' : 'Continue'}
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>

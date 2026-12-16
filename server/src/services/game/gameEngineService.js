@@ -204,24 +204,18 @@ async function buildLevelsMap({ user, programId, gameType }) {
   await ensureDefaultLevelsSeeded(programId, gameType, user._id);
   const config = await getOrCreateGameConfig();
 
-  const [levels, progressList, approvedLevelCounts, inProgressSessions] = await Promise.all([
+  const [levels, progressList, eligibleQuestions, pendingApprovalCount, inProgressSessions] = await Promise.all([
     GameLevel.find({ program: programId, gameType }).sort({ displayOrder: 1, levelNumber: 1 }).lean(),
     GameLevelProgress.find({ student: user._id, program: programId, gameType }).lean(),
-    GameQuestion.aggregate([
-      {
-        $match: {
-          program: new mongoose.Types.ObjectId(programId),
-          status: { $in: ['approved', 'published'] },
-          allowedGames: gameType,
-        },
-      },
-      {
-        $group: {
-          _id: '$suggestedLevel',
-          questionIds: { $addToSet: '$_id' },
-        },
-      },
-    ]),
+    GameQuestion.find({
+      program: programId,
+      status: { $in: ['approved', 'published'] },
+      allowedGames: gameType,
+    }).select('_id suggestedLevel topic').lean(),
+    GameQuestion.countDocuments({
+      program: programId,
+      status: { $in: ['pending_review', 'draft'] },
+    }),
     GameSession.find({
       student: user._id,
       program: programId,
@@ -231,16 +225,33 @@ async function buildLevelsMap({ user, programId, gameType }) {
   ]);
 
   const progressMap = new Map(progressList.map((p) => [p.levelNumber, p]));
-  const poolCountMap = new Map(approvedLevelCounts.map((g) => [g._id, g.questionIds.map(String)]));
+  const eligibleIdSet = new Set(eligibleQuestions.map((q) => String(q._id)));
+  const poolByLevel = new Map();
+  eligibleQuestions.forEach((q) => {
+    const lvKey = q.suggestedLevel || 1;
+    if (!poolByLevel.has(lvKey)) poolByLevel.set(lvKey, []);
+    poolByLevel.get(lvKey).push(q);
+  });
   const staffBypass = isStaffUser(user);
   const activeSessionMap = new Map(inProgressSessions.map((s) => [s.levelNumber, s]));
 
   // Ensure Level 1 progress record state is consistent without mutating DB unnecessarily on reads
   return levels.map((lvl) => {
     const eff = getEffectiveSettings(config, programId, lvl);
-    const mappedSet = new Set((lvl.mappedQuestions || []).map((m) => String(m.question)));
+    const mappedSet = new Set();
+    (lvl.mappedQuestions || []).forEach((m) => {
+      const qid = String(m.question || '');
+      if (qid && eligibleIdSet.has(qid)) mappedSet.add(qid);
+    });
     if (lvl.useCourseLevelPool !== false) {
-      (poolCountMap.get(lvl.levelNumber) || []).forEach((id) => mappedSet.add(id));
+      const topicRegex = lvl.topicFilter
+        ? new RegExp(String(lvl.topicFilter).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+        : null;
+      (poolByLevel.get(lvl.levelNumber) || []).forEach((q) => {
+        if (!topicRegex || topicRegex.test(String(q.topic || ''))) {
+          mappedSet.add(String(q._id));
+        }
+      });
     }
     const availableQuestionCount = mappedSet.size;
     const isContentReady = availableQuestionCount >= eff.questionsPerLevel;
@@ -278,6 +289,8 @@ async function buildLevelsMap({ user, programId, gameType }) {
       passMarkCount: eff.passMarkCount,
       retryAllowed: eff.retryAllowed,
       availableQuestionCount,
+      pendingApprovalCount,
+      courseApprovedCount: eligibleQuestions.length,
       isContentReady,
       isPlayable: Boolean(lvl.isActive && isContentReady && unlocked),
       unlocked,

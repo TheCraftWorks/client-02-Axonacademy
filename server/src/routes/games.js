@@ -1298,7 +1298,18 @@ router.post('/staff/questions/bulk-review', async (req, res, next) => {
       updateSet.allowedGames = allowedGames.filter((g) => GameQuestion.GAME_TYPES.includes(g));
     }
 
+    const cfg = await getOrCreateGameConfig();
     const result = await GameQuestion.updateMany(filter, { $set: updateSet });
+    if (
+      ['approve', 'publish'].includes(decision) &&
+      (!Array.isArray(allowedGames) || allowedGames.length === 0) &&
+      cfg?.defaults?.allowCrossGameReuse !== false
+    ) {
+      await GameQuestion.updateMany(
+        { ...filter, 'source.type': 'student_community' },
+        { $set: { allowedGames: ['fruit_cutter', 'scoped_shooting', 'community'] } }
+      );
+    }
     const modified = result.modifiedCount ?? result.nModified ?? 0;
     await logGameAudit(req.user, {
       action: `bulk_question_${decision}`,

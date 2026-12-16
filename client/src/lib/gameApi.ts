@@ -53,6 +53,8 @@ export interface GameLevelInfo {
   passMarkCount: number;
   retryAllowed: boolean;
   availableQuestionCount: number;
+  pendingApprovalCount?: number;
+  courseApprovedCount?: number;
   isContentReady: boolean;
   isPlayable: boolean;
   unlocked: boolean;

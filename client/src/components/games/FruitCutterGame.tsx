@@ -155,6 +155,8 @@ export function FruitCutterGame({
   const [scorePop, setScorePop] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<AnswerSubmitResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [finalizeError, setFinalizeError] = useState<string | null>(null);
+  const [finalizing, setFinalizing] = useState(false);
   const [timeLeftSec, setTimeLeftSec] = useState<number>(
     initialSession.currentQuestion?.remainingSec ?? initialSession.settingsSnapshot.timePerQuestionSec
   );
@@ -170,7 +172,19 @@ export function FruitCutterGame({
   const answerLockRef = useRef(false);
   const questionStartMsRef = useRef<number>(Date.now());
   const pausedRef = useRef(paused);
+  const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scorePopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   pausedRef.current = paused;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+      if (scorePopTimerRef.current) clearTimeout(scorePopTimerRef.current);
+    };
+  }, []);
 
   const currentQ = session.currentQuestion;
   const timeLimit = session.settingsSnapshot.timePerQuestionSec;
@@ -224,10 +238,29 @@ export function FruitCutterGame({
     spawnFruitsForQuestion();
   }, [spawnFruitsForQuestion]);
 
+  const finalizeSessionNow = useCallback(async () => {
+    setFinalizing(true);
+    setFinalizeError(null);
+    try {
+      const comp = await gameApi.completeSession(session._id);
+      if (!mountedRef.current) return;
+      gameAudio.levelComplete(soundEnabled, comp.result.score.passed);
+      onCompleted(comp.result);
+    } catch (compErr: any) {
+      if (!mountedRef.current) return;
+      const msg = compErr?.message || 'Failed to finalize session';
+      setFinalizeError(msg);
+      toast.error(msg);
+    } finally {
+      if (mountedRef.current) setFinalizing(false);
+    }
+  }, [session._id, soundEnabled, onCompleted]);
+
   const handleAnswerSubmission = useCallback(async (selectedOptionId: string | null, isTimeout = false) => {
     if (!currentQ || answerLockRef.current) return;
     answerLockRef.current = true;
     setSubmitting(true);
+    setFinalizeError(null);
 
     const responseTimeMs = Math.max(200, Date.now() - questionStartMsRef.current);
     const idemKey = `${session._id}:${currentQ.questionId}`;
@@ -241,39 +274,40 @@ export function FruitCutterGame({
         isTimeout,
       });
 
+      if (!mountedRef.current) return;
       setFeedback(res);
       if (res.isCorrect) {
         const nextCombo = combo + 1;
         setCombo(nextCombo);
         setScorePop(`+${res.pointsAwarded}`);
         gameAudio.correctChime(soundEnabled, nextCombo);
-        setTimeout(() => setScorePop(null), 1000);
+        if (scorePopTimerRef.current) clearTimeout(scorePopTimerRef.current);
+        scorePopTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) setScorePop(null);
+        }, 1000);
       } else {
         setCombo(0);
         gameAudio.wrongBuzz(soundEnabled);
       }
 
       const advanceAfter = res.isCorrect ? 1350 : 2100;
-      setTimeout(async () => {
+      if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = setTimeout(async () => {
+        if (!mountedRef.current) return;
         if (res.isLastQuestion || !res.session.currentQuestion) {
-          try {
-            const comp = await gameApi.completeSession(session._id);
-            gameAudio.levelComplete(soundEnabled, comp.result.score.passed);
-            onCompleted(comp.result);
-          } catch (compErr: any) {
-            toast.error(compErr?.message || 'Failed to finalize session');
-          }
+          await finalizeSessionNow();
         } else {
           setSession(res.session);
         }
       }, advanceAfter);
     } catch (err: any) {
+      if (!mountedRef.current) return;
       toast.error(err?.message || 'Failed to submit answer');
       answerLockRef.current = false;
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
-  }, [currentQ, session._id, combo, soundEnabled, onCompleted]);
+  }, [currentQ, session._id, combo, soundEnabled, finalizeSessionNow]);
 
   // Countdown timer synced to current question
   useEffect(() => {
@@ -450,6 +484,7 @@ export function FruitCutterGame({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (paused || answerLockRef.current) return;
     draggingRef.current = true;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
     const pt = getArenaCoords(e.clientX, e.clientY);
     prevPtrRef.current = pt;
     slashPointsRef.current.push({ ...pt, t: performance.now() });
@@ -469,10 +504,26 @@ export function FruitCutterGame({
         sliceFruit(ent.index);
         break;
       }
+      const domNode = fruitDomRefs.current[ent.index];
+      const arenaRect = arenaRef.current?.getBoundingClientRect();
+      if (domNode && arenaRect) {
+        const r = domNode.getBoundingClientRect();
+        const cx = r.left - arenaRect.left + r.width / 2;
+        const cy = r.top - arenaRect.top + r.height / 2;
+        const inside = (x: number, y: number) =>
+          x >= cx - r.width / 2 && x <= cx + r.width / 2 && y >= cy - r.height / 2 && y <= cy + r.height / 2;
+        if (inside(pt.x, pt.y) || inside((prev.x + pt.x) / 2, (prev.y + pt.y) / 2)) {
+          sliceFruit(ent.index);
+          break;
+        }
+      }
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e?: React.PointerEvent<HTMLDivElement>) => {
+    if (e) {
+      try { e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
+    }
     draggingRef.current = false;
     prevPtrRef.current = null;
   };
@@ -508,16 +559,21 @@ export function FruitCutterGame({
               <span className="text-xs text-white/70 font-mono">
                 Q {currentQ.index + 1}/{currentQ.totalQuestions}
               </span>
+              <span className="text-[11px] text-sky-300/90 font-semibold">
+                Left: {Math.max(0, currentQ.totalQuestions - currentQ.index - (feedback ? 1 : 0))}
+              </span>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          {combo >= 2 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/25 border border-orange-400/50 px-2.5 py-1 text-xs font-extrabold text-orange-300 animate-pulse">
-              <Flame className="h-3.5 w-3.5" /> {combo}x
-            </span>
-          )}
+          <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-extrabold ${
+            combo >= 2
+              ? 'bg-orange-500/25 border-orange-400/50 text-orange-300 animate-pulse'
+              : 'bg-white/10 border-white/15 text-white/80'
+          }`}>
+            <Flame className="h-3.5 w-3.5" /> {combo}x
+          </span>
           <div className="relative rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-extrabold text-emerald-300">
             Score: {session.correctCount}
             {scorePop && (
@@ -646,8 +702,8 @@ export function FruitCutterGame({
 
         {/* Feedback Banner */}
         {feedback && (
-          <div className="pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center">
-            <div className={`max-w-xl w-full rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md flex items-center gap-3 ${
+          <div className="absolute inset-x-4 bottom-4 z-30 flex justify-center pointer-events-none">
+            <div className={`max-w-xl w-full rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md flex items-center gap-3 pointer-events-auto ${
               feedback.isCorrect
                 ? 'bg-emerald-950/90 border-emerald-400/70 text-emerald-100'
                 : 'bg-rose-950/90 border-rose-400/70 text-rose-100'
@@ -668,15 +724,34 @@ export function FruitCutterGame({
                 {feedback.explanation && (
                   <p className="text-xs opacity-90 line-clamp-2 mt-0.5">{feedback.explanation}</p>
                 )}
+                {finalizeError && (
+                  <p className="text-xs text-amber-200 mt-1">{finalizeError}</p>
+                )}
               </div>
-              <ArrowRight className="h-4 w-4 opacity-70 shrink-0" />
+              {finalizeError ? (
+                <button
+                  type="button"
+                  disabled={finalizing}
+                  onClick={(e) => { e.stopPropagation(); finalizeSessionNow(); }}
+                  className="rounded-full bg-[#F4B400] text-[#0B1437] px-3 py-1.5 text-xs font-extrabold shrink-0 cursor-pointer"
+                >
+                  {finalizing ? 'Saving...' : 'Retry Results'}
+                </button>
+              ) : (
+                <ArrowRight className="h-4 w-4 opacity-70 shrink-0" />
+              )}
             </div>
           </div>
         )}
 
         {/* Pause Overlay */}
         {paused && (
-          <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#060B1E]/85 backdrop-blur-md p-4">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerMove={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            className="absolute inset-0 z-40 flex items-center justify-center bg-[#060B1E]/85 backdrop-blur-md p-4"
+          >
             <div className="max-w-xs w-full rounded-3xl bg-[#111C44] border border-white/15 p-6 text-center space-y-4">
               <Sparkles className="h-8 w-8 text-[#F4B400] mx-auto" />
               <h3 className="font-display text-xl font-bold">Game Paused</h3>

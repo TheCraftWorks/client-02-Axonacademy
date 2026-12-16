@@ -26,12 +26,8 @@ export function GameResultScreen({
   const { score } = result;
   const nextLvlNumber = result.levelNumber + 1;
   const nextLvl = levels.find((l) => l.levelNumber === nextLvlNumber);
-  const canPlayNext = Boolean(
-    (result.nextLevelUnlocked || score.passed) &&
-    nextLvl &&
-    nextLvl.isActive &&
-    nextLvl.isContentReady
-  );
+  const canOpenNext = Boolean((result.nextLevelUnlocked || score.passed) && nextLvl && nextLvl.isActive);
+  const nextIsReady = Boolean(nextLvl?.isContentReady);
 
   const items = result.reviewItems.filter((item) => {
     if (filter === 'wrong') return !item.isCorrect;
@@ -71,9 +67,33 @@ export function GameResultScreen({
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
             <div className="rounded-2xl bg-white/10 border border-white/10 px-4 py-3 text-center">
-              <div className="text-[11px] uppercase tracking-wider text-white/60">Score</div>
+              <div className="text-[11px] uppercase tracking-wider text-white/60">Total Questions</div>
+              <div className="mt-1 font-display text-2xl font-extrabold text-white">
+                {score.totalQuestions}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-emerald-500/15 border border-emerald-400/25 px-4 py-3 text-center">
+              <div className="text-[11px] uppercase tracking-wider text-emerald-200/80">Correct</div>
+              <div className="mt-1 font-display text-2xl font-extrabold text-emerald-300">
+                {score.correctCount}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-rose-500/15 border border-rose-400/25 px-4 py-3 text-center">
+              <div className="text-[11px] uppercase tracking-wider text-rose-200/80">Incorrect</div>
+              <div className="mt-1 font-display text-2xl font-extrabold text-rose-300">
+                {score.wrongCount}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-amber-500/15 border border-amber-400/25 px-4 py-3 text-center">
+              <div className="text-[11px] uppercase tracking-wider text-amber-200/80">Unanswered</div>
+              <div className="mt-1 font-display text-2xl font-extrabold text-amber-300">
+                {score.timeoutCount}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-white/10 border border-white/10 px-4 py-3 text-center">
+              <div className="text-[11px] uppercase tracking-wider text-white/60">Total Score</div>
               <div className="mt-1 font-display text-2xl font-extrabold text-[#C5F542]">
-                {score.correctCount}/{score.totalQuestions}
+                {score.totalPoints} pts
               </div>
             </div>
             <div className="rounded-2xl bg-white/10 border border-white/10 px-4 py-3 text-center">
@@ -83,15 +103,15 @@ export function GameResultScreen({
               </div>
             </div>
             <div className="rounded-2xl bg-white/10 border border-white/10 px-4 py-3 text-center">
-              <div className="text-[11px] uppercase tracking-wider text-white/60">Time</div>
-              <div className="mt-1 font-display text-2xl font-extrabold text-sky-300 flex items-center justify-center gap-1">
+              <div className="text-[11px] uppercase tracking-wider text-white/60">Time Taken</div>
+              <div className="mt-1 font-display text-xl font-extrabold text-sky-300 flex items-center justify-center gap-1">
                 <Clock className="h-4 w-4" /> {formatTime(score.totalTimeMs)}
               </div>
             </div>
-            <div className="rounded-2xl bg-white/10 border border-white/10 px-4 py-3 text-center">
-              <div className="text-[11px] uppercase tracking-wider text-white/60">Status</div>
-              <div className={`mt-1 font-display text-lg font-extrabold ${score.passed ? 'text-emerald-400' : 'text-amber-300'}`}>
-                {score.passed ? 'PASSED' : 'RETRY'}
+            <div className={`rounded-2xl border px-4 py-3 text-center ${score.passed ? 'bg-emerald-500/20 border-emerald-400/40' : 'bg-rose-500/20 border-rose-400/40'}`}>
+              <div className="text-[11px] uppercase tracking-wider text-white/75">Status</div>
+              <div className={`mt-1 font-display text-xl font-extrabold ${score.passed ? 'text-emerald-300' : 'text-rose-200'}`}>
+                {score.passed ? 'PASS' : 'FAIL'}
               </div>
             </div>
           </div>
@@ -114,16 +134,22 @@ export function GameResultScreen({
             </button>
           )}
 
-          {canPlayNext ? (
+          {canOpenNext ? (
             <button
+              type="button"
               onClick={() => onNextLevel(nextLvlNumber)}
-              className="inline-flex items-center gap-2 rounded-full bg-[#C5F542] hover:brightness-105 text-[#0B1437] px-6 py-2.5 text-sm font-extrabold shadow-lg transition-all cursor-pointer ml-auto"
+              className={`inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-extrabold shadow-lg transition-all cursor-pointer ml-auto ${
+                nextIsReady
+                  ? 'bg-[#C5F542] hover:brightness-105 text-[#0B1437]'
+                  : 'bg-[#F4B400] hover:brightness-105 text-[#0B1437]'
+              }`}
             >
-              Next: Level {nextLvlNumber} <ArrowRight className="h-4 w-4" />
+              {nextIsReady ? `NEXT LEVEL (Level ${nextLvlNumber})` : `Next Level Info (Level ${nextLvlNumber})`}
+              <ArrowRight className="h-4 w-4" />
             </button>
-          ) : (result.nextLevelUnlocked || score.passed) && nextLvl && !nextLvl.isContentReady ? (
+          ) : (result.nextLevelUnlocked || score.passed) ? (
             <div className="ml-auto inline-flex items-center gap-2 rounded-full bg-amber-500/20 border border-amber-400/30 px-4 py-2 text-xs font-semibold text-amber-200">
-              <Lock className="h-3.5 w-3.5" /> Level {nextLvlNumber} unlocked — awaiting more approved questions ({nextLvl.availableQuestionCount}/{nextLvl.questionsRequired})
+              <Lock className="h-3.5 w-3.5" /> Level {nextLvlNumber} unlocked — check Level Map for details
             </div>
           ) : null}
         </div>
