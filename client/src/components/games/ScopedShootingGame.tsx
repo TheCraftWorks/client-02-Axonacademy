@@ -49,7 +49,7 @@ export function ScopedShootingGame({
   const currentQ = session.currentQuestion;
   const timeLimit = session.settingsSnapshot.timePerQuestionSec;
 
-  const [stage, setStage] = useState<Stage>('question');
+  const [stage, setStage] = useState<Stage>('aiming');
   const [viewMode, setViewMode] = useState<ViewMode>('third_person');
   const [scopeZoom, setScopeZoom] = useState<number>(2.5);
   const [sensitivity, setSensitivity] = useState<number>(1.0);
@@ -124,16 +124,14 @@ export function ScopedShootingGame({
   }, [masterVol, musicVol, sfxVol]);
 
   useEffect(() => {
-    if (stage !== 'question') {
-      if (soundEnabled) gameAudio.startAmbient(true);
-      else gameAudio.stopAmbient();
-    }
-  }, [soundEnabled, stage]);
+    if (soundEnabled) gameAudio.startAmbient(true);
+    else gameAudio.stopAmbient();
+  }, [soundEnabled]);
 
-  // Reset per question -> Question Presentation First!
+  // Reset per question directly inside the unified single-screen 3D arena
   useEffect(() => {
     if (!currentQ) return;
-    setStage('question');
+    setStage('aiming');
     setViewMode('third_person');
     setFeedback(null);
     setHoveredBoard(null);
@@ -145,8 +143,9 @@ export function ScopedShootingGame({
     aimYawRef.current = 0;
     aimPitchRef.current = 0.08;
     recoilRef.current = 0;
-    animStateRef.current = 'idle';
-    introProgressRef.current = 0;
+    animStateRef.current = 'aiming';
+    introProgressRef.current = 1;
+    hoveredIdxRef.current = null;
     resultTargetVecRef.current = null;
   }, [currentQ?.questionId, timeLimit]);
 
@@ -226,10 +225,10 @@ export function ScopedShootingGame({
     }
   };
 
-  // Mount & run Three.js WebGL scene cleanly when inside 3D stages
+  // Mount & run Three.js WebGL scene continuously on the unified gameplay screen
   useEffect(() => {
     const container = mountRef.current;
-    if (!container || stage === 'question' || !currentQ) return;
+    if (!container || !currentQ) return;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -239,8 +238,8 @@ export function ScopedShootingGame({
       return;
     }
 
-    const initW = Math.max(320, container.clientWidth);
-    const initH = Math.max(360, container.clientHeight);
+    const initW = Math.max(280, container.clientWidth);
+    const initH = Math.max(240, container.clientHeight);
     renderer.setSize(initW, initH);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, highQuality ? 2 : 1));
     renderer.shadowMap.enabled = highQuality;
@@ -254,7 +253,7 @@ export function ScopedShootingGame({
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(56, initW / initH, 0.1, 320);
-    camPosRef.current.set(-6, 9, 18);
+    camPosRef.current.set(0.58, 2.32, 3.85);
     camera.position.copy(camPosRef.current);
     cameraRef.current = camera;
 
@@ -306,8 +305,8 @@ export function ScopedShootingGame({
 
     const ro = new ResizeObserver(() => {
       if (!container) return;
-      const rw = Math.max(320, container.clientWidth);
-      const rh = Math.max(360, container.clientHeight);
+      const rw = Math.max(280, container.clientWidth);
+      const rh = Math.max(240, container.clientHeight);
       camera.aspect = rw / rh;
       camera.updateProjectionMatrix();
       renderer.setSize(rw, rh);
@@ -452,7 +451,7 @@ export function ScopedShootingGame({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [stage === 'question', currentQ?.questionId, highQuality]);
+  }, [currentQ?.questionId, highQuality]);
 
   // Keyboard bindings for desktop accessibility (uses ref so listener attaches once)
   useEffect(() => {
@@ -775,83 +774,43 @@ export function ScopedShootingGame({
         </div>
       )}
 
-      {/* ── SCREEN 1: QUESTION & OPTIONS PRESENTATION FIRST ──────────────────── */}
-      {stage === 'question' ? (
-        <div className="p-5 sm:p-8 bg-gradient-to-br from-[#081331] via-[#0E204D] to-[#08122B] space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/20 border border-sky-400/30 px-3 py-1 text-xs font-bold text-[#38BDF8]">
-              <Target className="h-3.5 w-3.5" /> Stage 1 · Study Question &amp; Options ({currentQ.topic})
-            </span>
-            <div className="w-36 h-2 rounded-full bg-white/10 overflow-hidden">
-              <div
-                className="h-full bg-[#C5F542]"
-                style={{ width: `${Math.round(((currentQ.index + 1) / currentQ.totalQuestions) * 100)}%` }}
-              />
+      {/* ── UNIFIED SINGLE-SCREEN 3D SHOOTING LAYOUT ──────────────────────── */}
+      <div className="space-y-0">
+        {/* TOP SECTION — Prominent Question Always Visible */}
+        <div className="px-4 sm:px-6 py-3 sm:py-3.5 bg-gradient-to-r from-[#091538] via-[#0F2052] to-[#091538] border-b border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 border border-sky-400/35 px-2.5 py-0.5 font-bold text-[#38BDF8]">
+                <Target className="h-3 w-3" /> Question {currentQ.index + 1}/{currentQ.totalQuestions}
+              </span>
+              <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-semibold text-white/75 uppercase tracking-wider">
+                {currentQ.topic}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 text-[11px]">
+              <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-semibold">
+                {viewMode === 'scope' ? `Scope View · ${scopeZoom.toFixed(1)}x` : 'Third-Person View'}
+              </span>
+              {hoveredBoard && stage === 'aiming' && (
+                <span className="rounded-full bg-[#C5F542] text-[#0B1437] px-2.5 py-0.5 font-black">
+                  BOARD {hoveredBoard}
+                </span>
+              )}
             </div>
           </div>
-
-          <div className="rounded-3xl border border-white/15 bg-white/5 p-5 sm:p-7 space-y-5 shadow-xl">
-            <h2 className="text-lg sm:text-2xl font-extrabold leading-relaxed break-words">
-              {currentQ.questionText}
-            </h2>
-
-            <div className="grid sm:grid-cols-2 gap-3.5">
-              {currentQ.options.map((opt) => (
-                <div
-                  key={opt.optionId}
-                  className="rounded-2xl border border-white/15 bg-[#0A173B]/90 p-4 flex items-start gap-3"
-                >
-                  <span className="inline-flex items-center justify-center rounded-xl bg-[#F4B400] text-[#0B1437] font-black text-xs px-2.5 py-1.5 shrink-0">
-                    OPTION {opt.displayLabel}
-                  </span>
-                  <span className="text-sm sm:text-base font-medium leading-snug text-white/95 break-words">
-                    {opt.text}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <p className="text-xs sm:text-sm text-white/70">
-              Remember which board (<strong>A, B, C, or D</strong>) holds your answer, then click <strong>Start Shooting</strong> to enter the 3D arena!
-            </p>
-            <button
-              id="btn-start-shooting"
-              type="button"
-              onClick={handleStartShooting}
-              className="inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-[#C5F542] to-[#F4B400] hover:brightness-105 text-[#0B1437] px-7 py-3.5 text-sm sm:text-base font-black shadow-xl transition-transform hover:scale-105 cursor-pointer"
-            >
-              <Play className="h-5 w-5 fill-current" />
-              Start Shooting in 3D Arena
-            </button>
+          <h2 className="text-sm sm:text-base lg:text-lg font-extrabold text-white leading-snug break-words">
+            {currentQ.questionText}
+          </h2>
+          <div className="mt-2 h-1 w-full rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-[#38BDF8] to-[#C5F542] transition-all duration-300"
+              style={{ width: `${Math.round(((currentQ.index + 1) / currentQ.totalQuestions) * 100)}%` }}
+            />
           </div>
         </div>
-      ) : (
-        /* ── STAGES 2–5: 3D SHOOTING ENVIRONMENT ────────────────────────────── */
-        <div className="space-y-0">
-          {/* Compact Top Question Reminder Strip */}
-          <div className="px-4 sm:px-6 py-2.5 bg-[#091538] border-b border-white/10">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <p className="font-bold text-white/95 line-clamp-2 max-w-4xl">
-                <span className="text-[#F4B400] mr-1.5">Q{currentQ.index + 1}:</span>
-                {currentQ.questionText}
-              </p>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold">
-                  {viewMode === 'scope' ? `Scope View · ${scopeZoom.toFixed(1)}x` : 'Third-Person View'}
-                </span>
-                {hoveredBoard && stage === 'aiming' && (
-                  <span className="rounded-full bg-[#C5F542] text-[#0B1437] px-2.5 py-0.5 text-[11px] font-black">
-                    Crosshair on BOARD {hoveredBoard}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
 
-          {/* 3D WebGL Arena Viewport */}
-          <div className="relative w-full h-[460px] sm:h-[540px] overflow-hidden touch-none cursor-crosshair bg-[#060D24]">
+        {/* MIDDLE SECTION — 3D WebGL Arena Viewport */}
+        <div className="relative w-full h-[300px] sm:h-[385px] lg:h-[430px] overflow-hidden touch-none cursor-crosshair bg-[#060D24]">
             {webglError ? (
               <div className="h-full grid place-items-center p-6 text-center space-y-4">
                 <Monitor className="h-10 w-10 text-sky-400 mx-auto" />
@@ -869,36 +828,28 @@ export function ScopedShootingGame({
               />
             )}
 
-            {/* Central Crosshair & Optical Sniper Scope Overlay */}
-            {stage !== 'intro' && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
-                {viewMode === 'scope' ? (
-                  <>
-                    <div
-                      className="absolute inset-0"
-                      style={{
-                        background:
-                          'radial-gradient(circle at center, transparent 175px, rgba(3,8,22,0.92) 195px, rgba(2,5,16,0.98) 100%)',
-                      }}
-                    />
-                    <div className="relative h-[360px] w-[360px] rounded-full border-4 border-[#38BDF8]/80 shadow-[0_0_60px_rgba(56,189,248,0.28)] flex items-center justify-center">
-                      <div className="absolute inset-x-4 h-px bg-[#C5F542]/70" />
-                      <div className="absolute inset-y-4 w-px bg-[#C5F542]/70" />
-                      <div className="h-3 w-3 rounded-full border-2 border-[#C5F542]" />
-                      <span className="absolute top-5 rounded bg-black/70 px-2.5 py-0.5 text-[10px] font-mono text-[#C5F542]">
-                        OPTIC {scopeZoom.toFixed(1)}X · {hoveredBoard ? `BOARD ${hoveredBoard}` : 'MANUAL AIM'}
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="relative h-10 w-10 flex items-center justify-center">
-                    <span className={`absolute h-6 w-px ${hoveredBoard ? 'bg-[#C5F542]' : 'bg-white/80'}`} />
-                    <span className={`absolute w-6 h-px ${hoveredBoard ? 'bg-[#C5F542]' : 'bg-white/80'}`} />
-                    <span className={`h-2 w-2 rounded-full ${hoveredBoard ? 'bg-[#C5F542] ring-4 ring-[#C5F542]/40' : 'bg-white/80'}`} />
-                  </div>
-                )}
-              </div>
-            )}
+            {/* Central Crosshair & Responsive Optical Sniper Scope Overlay */}
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10 overflow-hidden">
+              {viewMode === 'scope' ? (
+                <div
+                  className="relative h-[220px] w-[220px] sm:h-[300px] sm:w-[300px] lg:h-[340px] lg:w-[340px] rounded-full border-4 border-[#38BDF8]/85 flex items-center justify-center"
+                  style={{ boxShadow: '0 0 0 9999px rgba(2, 5, 16, 0.93), 0 0 50px rgba(56, 189, 248, 0.35)' }}
+                >
+                  <div className="absolute inset-x-3 h-px bg-[#C5F542]/75" />
+                  <div className="absolute inset-y-3 w-px bg-[#C5F542]/75" />
+                  <div className="h-3 w-3 rounded-full border-2 border-[#C5F542]" />
+                  <span className="absolute top-3 sm:top-5 rounded bg-black/75 px-2 py-0.5 text-[9px] sm:text-[10px] font-mono text-[#C5F542]">
+                    OPTIC {scopeZoom.toFixed(1)}X · {hoveredBoard ? `BOARD ${hoveredBoard}` : 'MANUAL AIM'}
+                  </span>
+                </div>
+              ) : (
+                <div className="relative h-10 w-10 flex items-center justify-center">
+                  <span className={`absolute h-6 w-px ${hoveredBoard ? 'bg-[#C5F542]' : 'bg-white/80'}`} />
+                  <span className={`absolute w-6 h-px ${hoveredBoard ? 'bg-[#C5F542]' : 'bg-white/80'}`} />
+                  <span className={`h-2 w-2 rounded-full ${hoveredBoard ? 'bg-[#C5F542] ring-4 ring-[#C5F542]/40' : 'bg-white/80'}`} />
+                </div>
+              )}
+            </div>
 
             {/* Intro Camera Label */}
             {stage === 'intro' && (
@@ -918,34 +869,34 @@ export function ScopedShootingGame({
 
             {/* Mobile/Accessibility Manual Directional Aim D-Pad */}
             {stage === 'aiming' && (
-              <div className="sm:hidden absolute bottom-3 left-3 z-20 grid grid-cols-3 gap-1 w-28">
+              <div className="sm:hidden absolute bottom-2.5 left-2.5 z-20 grid grid-cols-3 gap-1 w-24">
                 <div />
                 <button
                   type="button"
                   onClick={() => { aimPitchRef.current = THREE.MathUtils.clamp(aimPitchRef.current + 0.06, -0.18, 0.34); }}
-                  className="rounded-lg bg-black/65 border border-white/25 py-1.5 text-xs font-bold"
+                  className="rounded-lg bg-black/65 border border-white/25 py-1 text-[11px] font-bold"
                 >▲</button>
                 <div />
                 <button
                   type="button"
                   onClick={() => { aimYawRef.current = THREE.MathUtils.clamp(aimYawRef.current + 0.09, -0.68, 0.68); }}
-                  className="rounded-lg bg-black/65 border border-white/25 py-1.5 text-xs font-bold"
+                  className="rounded-lg bg-black/65 border border-white/25 py-1 text-[11px] font-bold"
                 >◀</button>
                 <button
                   type="button"
                   onClick={() => { aimYawRef.current = 0; aimPitchRef.current = 0.08; }}
-                  className="rounded-lg bg-black/65 border border-white/25 py-1.5 text-[10px] font-bold"
+                  className="rounded-lg bg-black/65 border border-white/25 py-1 text-[10px] font-bold"
                 >◎</button>
                 <button
                   type="button"
                   onClick={() => { aimYawRef.current = THREE.MathUtils.clamp(aimYawRef.current - 0.09, -0.68, 0.68); }}
-                  className="rounded-lg bg-black/65 border border-white/25 py-1.5 text-xs font-bold"
+                  className="rounded-lg bg-black/65 border border-white/25 py-1 text-[11px] font-bold"
                 >▶</button>
                 <div />
                 <button
                   type="button"
                   onClick={() => { aimPitchRef.current = THREE.MathUtils.clamp(aimPitchRef.current - 0.06, -0.18, 0.34); }}
-                  className="rounded-lg bg-black/65 border border-white/25 py-1.5 text-xs font-bold"
+                  className="rounded-lg bg-black/65 border border-white/25 py-1 text-[11px] font-bold"
                 >▼</button>
                 <div />
               </div>
@@ -953,25 +904,25 @@ export function ScopedShootingGame({
 
             {/* Action Bar: View Toggle, Optical Zoom & Fire */}
             {stage === 'aiming' && (
-              <div className="absolute bottom-3 right-3 left-3 sm:left-auto z-20 flex flex-wrap items-center justify-end gap-2">
+              <div className="absolute bottom-2.5 right-2.5 sm:bottom-3 sm:right-3 z-20 flex flex-col sm:flex-row items-end sm:items-center justify-end gap-1.5 sm:gap-2">
                 {viewMode === 'scope' && (
                   <div className="flex items-center gap-1 rounded-full bg-black/75 border border-white/20 p-1 backdrop-blur-md">
                     <button
                       type="button"
                       onClick={() => setScopeZoom((z) => Math.max(2.0, Number((z - 0.5).toFixed(1))))}
-                      className="rounded-full p-2 hover:bg-white/15 cursor-pointer"
+                      className="rounded-full p-1.5 sm:p-2 hover:bg-white/15 cursor-pointer"
                       title="Zoom Out"
                     >
-                      <ZoomOut className="h-4 w-4" />
+                      <ZoomOut className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                     </button>
-                    <span className="px-2 text-xs font-mono font-bold text-[#C5F542]">{scopeZoom.toFixed(1)}x</span>
+                    <span className="px-1.5 sm:px-2 text-[11px] sm:text-xs font-mono font-bold text-[#C5F542]">{scopeZoom.toFixed(1)}x</span>
                     <button
                       type="button"
                       onClick={() => setScopeZoom((z) => Math.min(4.5, Number((z + 0.5).toFixed(1))))}
-                      className="rounded-full p-2 hover:bg-white/15 cursor-pointer"
+                      className="rounded-full p-1.5 sm:p-2 hover:bg-white/15 cursor-pointer"
                       title="Zoom In"
                     >
-                      <ZoomIn className="h-4 w-4" />
+                      <ZoomIn className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                     </button>
                   </div>
                 )}
@@ -980,13 +931,13 @@ export function ScopedShootingGame({
                   id="btn-toggle-scope"
                   type="button"
                   onClick={handleToggleScope}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-extrabold border shadow-lg cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 sm:px-4 sm:py-2.5 text-[11px] sm:text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap ${
                     viewMode === 'scope'
                       ? 'bg-[#C5F542] text-[#0B1437] border-[#C5F542]'
                       : 'bg-black/75 hover:bg-black/90 text-white border-white/25 backdrop-blur-md'
                   }`}
                 >
-                  <Crosshair className="h-4 w-4" />
+                  <Crosshair className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                   {viewMode === 'scope' ? 'Exit Scope (3rd-Person)' : 'Scope View'}
                 </button>
 
@@ -995,9 +946,9 @@ export function ScopedShootingGame({
                   type="button"
                   disabled={submitting}
                   onClick={fireShot}
-                  className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#2D9CDB] to-indigo-600 hover:brightness-110 text-white px-6 py-2.5 text-xs sm:text-sm font-black shadow-xl cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 sm:gap-2 rounded-full bg-gradient-to-r from-[#2D9CDB] to-indigo-600 hover:brightness-110 text-white px-4 py-2 sm:px-6 sm:py-2.5 text-xs sm:text-sm font-black shadow-xl cursor-pointer disabled:opacity-60 whitespace-nowrap"
                 >
-                  <Sparkles className="h-4 w-4" />
+                  <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                   {hoveredBoard ? `Shoot Board ${hoveredBoard}` : 'Fire Shot'}
                 </button>
               </div>
@@ -1043,30 +994,34 @@ export function ScopedShootingGame({
             )}
           </div>
 
-          {/* Bottom Option Legend Bar for instant visual reference */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 p-3 bg-[#091538] border-t border-white/10 text-[11px]">
+          {/* BOTTOM SECTION — Four Answer Options Corresponding to Boards A–D */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-3 sm:p-4 bg-[#091538] border-t border-white/10">
             {currentQ.options.map((opt) => {
               const isAimed = hoveredBoard === opt.displayLabel && stage === 'aiming';
               const isRight = feedback?.correctOptionId === opt.optionId;
+              const isWrongPicked = feedback && feedback.selectedOptionId === opt.optionId && !feedback.isCorrect;
               return (
                 <div
                   key={opt.optionId}
-                  className={`rounded-xl border px-2.5 py-2 flex items-start gap-2 transition-colors ${
+                  className={`rounded-xl border px-3 py-2.5 flex items-start gap-2.5 transition-colors ${
                     isRight
-                      ? 'border-emerald-400 bg-emerald-900/50 text-emerald-100'
-                      : isAimed
-                        ? 'border-[#C5F542] bg-[#C5F542]/15 text-white'
-                        : 'border-white/10 bg-white/5 text-white/80'
+                      ? 'border-emerald-400 bg-emerald-900/55 text-emerald-50 ring-1 ring-[#C5F542]'
+                      : isWrongPicked
+                        ? 'border-rose-400 bg-rose-900/55 text-rose-100'
+                        : isAimed
+                          ? 'border-[#C5F542] bg-[#C5F542]/15 text-white ring-1 ring-[#C5F542]/60'
+                          : 'border-white/15 bg-white/6 text-white/90'
                   }`}
                 >
-                  <span className="font-black text-[#F4B400] shrink-0">{opt.displayLabel}:</span>
-                  <span className="line-clamp-2 break-words">{opt.text}</span>
+                  <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-lg bg-[#F4B400] text-[#0B1437] font-black text-xs px-1.5 shrink-0">
+                    {opt.displayLabel}
+                  </span>
+                  <span className="text-xs sm:text-[13px] font-medium leading-snug break-words">{opt.text}</span>
                 </div>
               );
             })}
           </div>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

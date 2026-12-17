@@ -12,6 +12,7 @@ interface Props {
   onRetry: () => void;
   onNextLevel: (levelNumber: number) => void;
   onBackToMap: () => void;
+  onGoToGames: () => void;
 }
 
 export function GameResultScreen({
@@ -21,6 +22,7 @@ export function GameResultScreen({
   onRetry,
   onNextLevel,
   onBackToMap,
+  onGoToGames,
 }: Props) {
   const [filter, setFilter] = useState<'all' | 'wrong' | 'correct'>('all');
   const { score } = result;
@@ -56,12 +58,12 @@ export function GameResultScreen({
               {courseTitle} · Level {result.levelNumber}
             </div>
             <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
-              {score.passed ? 'Level Cleared!' : 'Keep Practising!'}
+              {score.passed ? 'Level Completed!' : 'Level Failed'}
             </h2>
             <p className="text-sm text-white/75 max-w-xl">
               {score.passed
-                ? `You scored ${score.correctCount} out of ${score.totalQuestions} (pass threshold: ${result.settingsSnapshot.passMarkCount}).${result.nextLevelUnlocked ? ` Level ${nextLvlNumber} is now unlocked!` : ''}`
-                : `You scored ${score.correctCount} out of ${score.totalQuestions}. Reach at least ${result.settingsSnapshot.passMarkCount} correct to unlock Level ${nextLvlNumber}.`}
+                ? `You scored ${score.correctCount} out of ${score.totalQuestions} (pass criteria: ${result.settingsSnapshot.passMarkCount}/${score.totalQuestions}).${result.nextLevelUnlocked ? ` Level ${nextLvlNumber} is now unlocked!` : ''}`
+                : `You scored ${score.correctCount} out of ${score.totalQuestions}. You need at least ${result.settingsSnapshot.passMarkCount} correct answers to pass Level ${result.levelNumber} and unlock Level ${nextLvlNumber}.`}
             </p>
           </div>
 
@@ -91,10 +93,11 @@ export function GameResultScreen({
               </div>
             </div>
             <div className="rounded-2xl bg-white/10 border border-white/10 px-4 py-3 text-center">
-              <div className="text-[11px] uppercase tracking-wider text-white/60">Total Score</div>
+              <div className="text-[11px] uppercase tracking-wider text-white/60">Final Score</div>
               <div className="mt-1 font-display text-2xl font-extrabold text-[#C5F542]">
-                {score.totalPoints} pts
+                {score.correctCount}/{score.totalQuestions}
               </div>
+              <div className="text-[10px] text-white/60 font-mono">{score.totalPoints} pts</div>
             </div>
             <div className="rounded-2xl bg-white/10 border border-white/10 px-4 py-3 text-center">
               <div className="text-[11px] uppercase tracking-wider text-white/60">Accuracy</div>
@@ -110,48 +113,74 @@ export function GameResultScreen({
             </div>
             <div className={`rounded-2xl border px-4 py-3 text-center ${score.passed ? 'bg-emerald-500/20 border-emerald-400/40' : 'bg-rose-500/20 border-rose-400/40'}`}>
               <div className="text-[11px] uppercase tracking-wider text-white/75">Status</div>
-              <div className={`mt-1 font-display text-xl font-extrabold ${score.passed ? 'text-emerald-300' : 'text-rose-200'}`}>
-                {score.passed ? 'PASS' : 'FAIL'}
+              <div className={`mt-1 font-display text-base sm:text-lg font-extrabold ${score.passed ? 'text-emerald-300' : 'text-rose-200'}`}>
+                {score.passed ? 'LEVEL COMPLETED' : 'LEVEL FAILED'}
               </div>
             </div>
           </div>
         </div>
 
         <div className="relative mt-6 pt-5 border-t border-white/10 flex flex-wrap items-center gap-3">
-          <button
-            onClick={onBackToMap}
-            className="inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/20 px-5 py-2.5 text-sm font-semibold transition-colors cursor-pointer"
-          >
-            <ChevronLeft className="h-4 w-4" /> Level Map
-          </button>
+          {!score.passed ? (
+            <>
+              <button
+                id="btn-play-again"
+                type="button"
+                onClick={onRetry}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-full bg-[#C5F542] hover:brightness-105 text-[#0B1437] px-7 py-3 text-sm font-black shadow-lg transition-all cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" /> PLAY AGAIN
+              </button>
+              <button
+                id="btn-go-back-games"
+                type="button"
+                onClick={onGoToGames}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white px-7 py-3 text-sm font-bold transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" /> GO BACK TO GAMES
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onBackToMap}
+                className="inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/20 px-5 py-2.5 text-sm font-semibold transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" /> Level Map
+              </button>
 
-          {result.settingsSnapshot.retryAllowed && (
-            <button
-              onClick={onRetry}
-              className="inline-flex items-center gap-2 rounded-full bg-[#2D9CDB] hover:brightness-110 text-white px-5 py-2.5 text-sm font-bold shadow-lg transition-all cursor-pointer"
-            >
-              <RotateCcw className="h-4 w-4" /> Retry Level {result.levelNumber}
-            </button>
+              {result.settingsSnapshot.retryAllowed && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#2D9CDB] hover:brightness-110 text-white px-5 py-2.5 text-sm font-bold shadow-lg transition-all cursor-pointer"
+                >
+                  <RotateCcw className="h-4 w-4" /> Retry Level {result.levelNumber}
+                </button>
+              )}
+
+              {canOpenNext ? (
+                <button
+                  id="btn-next-level"
+                  type="button"
+                  onClick={() => onNextLevel(nextLvlNumber)}
+                  className={`inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-extrabold shadow-lg transition-all cursor-pointer ml-auto ${
+                    nextIsReady
+                      ? 'bg-[#C5F542] hover:brightness-105 text-[#0B1437]'
+                      : 'bg-[#F4B400] hover:brightness-105 text-[#0B1437]'
+                  }`}
+                >
+                  {nextIsReady ? `NEXT LEVEL (Level ${nextLvlNumber})` : `Next Level Info (Level ${nextLvlNumber})`}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              ) : (
+                <div className="ml-auto inline-flex items-center gap-2 rounded-full bg-amber-500/20 border border-amber-400/30 px-4 py-2 text-xs font-semibold text-amber-200">
+                  <Lock className="h-3.5 w-3.5" /> Level {nextLvlNumber} unlocked — check Level Map for details
+                </div>
+              )}
+            </>
           )}
-
-          {canOpenNext ? (
-            <button
-              type="button"
-              onClick={() => onNextLevel(nextLvlNumber)}
-              className={`inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-extrabold shadow-lg transition-all cursor-pointer ml-auto ${
-                nextIsReady
-                  ? 'bg-[#C5F542] hover:brightness-105 text-[#0B1437]'
-                  : 'bg-[#F4B400] hover:brightness-105 text-[#0B1437]'
-              }`}
-            >
-              {nextIsReady ? `NEXT LEVEL (Level ${nextLvlNumber})` : `Next Level Info (Level ${nextLvlNumber})`}
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          ) : (result.nextLevelUnlocked || score.passed) ? (
-            <div className="ml-auto inline-flex items-center gap-2 rounded-full bg-amber-500/20 border border-amber-400/30 px-4 py-2 text-xs font-semibold text-amber-200">
-              <Lock className="h-3.5 w-3.5" /> Level {nextLvlNumber} unlocked — check Level Map for details
-            </div>
-          ) : null}
         </div>
       </div>
 

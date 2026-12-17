@@ -351,19 +351,22 @@ function StudentGameModePage() {
         courseTitle={currentCourse?.title || 'Course'}
         levels={levels}
         onRetry={() => {
-          const retryLvl = levels.find((l) => l.levelNumber === completedResult.levelNumber);
-          if (retryLvl) {
-            setCompletedResult(null);
-            setMode('level_map');
-            openLevelInstructions(retryLvl, true);
-          } else {
-            launchLevelSession(completedResult.levelNumber, true);
-          }
+          setCompletedResult(null);
+          launchLevelSession(completedResult.levelNumber, true);
         }}
         onNextLevel={handleOpenNextLevelPopup}
         onBackToMap={() => {
+          setCompletedResult(null);
           setMode('level_map');
           loadLevels(selectedGame, selectedCourseId);
+        }}
+        onGoToGames={() => {
+          setActiveSession(null);
+          setCompletedResult(null);
+          setBriefingLevel(null);
+          setInstructionsState(null);
+          setMode('hub');
+          loadCatalog();
         }}
       />
     );
@@ -1122,7 +1125,7 @@ function StudentGameModePage() {
                   ]
                 : selectedGame === 'scoped_shooting'
                   ? [
-                      'Study the question and options A–D first, then click "Start Shooting in 3D Arena".',
+                      'Read the question at the top and review options A–D directly below the 3D arena.',
                       'Aim manually with your mouse (desktop), finger drag or D-pad (mobile), or arrow keys.',
                       'Toggle Scope View to zoom in clearly on distant boards A, B, C, and D — zero auto-aim.',
                       'Click, tap, press Space, or hit Fire Shot to shoot the targeted board; misses let you aim again.',

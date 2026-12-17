@@ -62,6 +62,17 @@ const FRUIT_SPECS: Array<{ type: FruitType; juice: string; bg: string; border: s
   { type: 'mango', juice: '#FB923C', bg: 'from-amber-500/25 to-orange-400/15', border: 'border-amber-300/50', name: 'Mango' },
 ];
 
+// Independent smooth looping up-and-down motion parameters per fruit (staggered speed, peak & phase delay)
+const FRUIT_MOTION_PROFILES = [
+  { cycleSec: 5.2, delaySec: 0.0, peakFrac: 0.22, swayAmp: 10, swayFreq: 1.05 },
+  { cycleSec: 6.4, delaySec: 1.6, peakFrac: 0.29, swayAmp: 12, swayFreq: 0.88 },
+  { cycleSec: 5.7, delaySec: 0.85, peakFrac: 0.20, swayAmp: 11, swayFreq: 1.2 },
+  { cycleSec: 6.9, delaySec: 2.35, peakFrac: 0.27, swayAmp: 10, swayFreq: 0.82 },
+];
+const MOBILE_PAIR_CYCLE_SEC = 5.2;
+const MOBILE_FRUIT_STAGGER_SEC = 0.65;
+const MOBILE_WAVE_TOTAL_SEC = MOBILE_PAIR_CYCLE_SEC + MOBILE_FRUIT_STAGGER_SEC;
+
 function FruitArt({ type, sliced }: { type: FruitType; sliced: boolean }) {
   const splitStyleLeft = sliced ? ' -translate-x-4 -rotate-12 opacity-60 transition-transform duration-300' : '';
   return (
@@ -160,6 +171,10 @@ export function FruitCutterGame({
   const [timeLeftSec, setTimeLeftSec] = useState<number>(
     initialSession.currentQuestion?.remainingSec ?? initialSession.settingsSnapshot.timePerQuestionSec
   );
+  const [isMobileView, setIsMobileView] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+  const [mobilePair, setMobilePair] = useState<0 | 1>(0);
 
   const arenaRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -172,10 +187,42 @@ export function FruitCutterGame({
   const answerLockRef = useRef(false);
   const questionStartMsRef = useRef<number>(Date.now());
   const pausedRef = useRef(paused);
+  const feedbackRef = useRef<AnswerSubmitResult | null>(feedback);
+  const animTimeRef = useRef(0);
+  const pairTimeRef = useRef(0);
+  const mobilePairRef = useRef<0 | 1>(0);
+  const isMobileRef = useRef(isMobileView);
   const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scorePopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   pausedRef.current = paused;
+  feedbackRef.current = feedback;
+  isMobileRef.current = isMobileView;
+  mobilePairRef.current = mobilePair;
+
+  useEffect(() => {
+    const syncViewport = () => setIsMobileView(window.innerWidth < 640);
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    return () => window.removeEventListener('resize', syncViewport);
+  }, []);
+
+  // When feedback reveals the correct answer on mobile, ensure the right fruit pair is shown
+  useEffect(() => {
+    if (!feedback || !isMobileView || !session.currentQuestion) return;
+    const rightIdx = session.currentQuestion.options.findIndex((o) => o.optionId === feedback.correctOptionId);
+    if (rightIdx >= 0) {
+      const targetPair: 0 | 1 = rightIdx < 2 ? 0 : 1;
+      setMobilePair(targetPair);
+      mobilePairRef.current = targetPair;
+    }
+  }, [feedback, isMobileView, session.currentQuestion]);
+
+  const switchMobilePair = useCallback((nextPair: 0 | 1) => {
+    setMobilePair(nextPair);
+    mobilePairRef.current = nextPair;
+    pairTimeRef.current = 0;
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -192,20 +239,18 @@ export function FruitCutterGame({
   const spawnFruitsForQuestion = useCallback(() => {
     if (!currentQ) return;
     const rect = arenaRef.current?.getBoundingClientRect();
-    const w = Math.max(320, rect?.width || 800);
+    const w = Math.max(300, rect?.width || 800);
     const h = Math.max(360, rect?.height || 460);
 
-    const cols = w < 640 ? 2 : 4;
-    const cellW = w / cols;
+    const mobileMode = isMobileRef.current;
+    const visibleCount = mobileMode ? 2 : 4;
+    const cellW = w / visibleCount;
 
     entitiesRef.current = currentQ.options.map((opt, idx) => {
       const spec = FRUIT_SPECS[idx % FRUIT_SPECS.length];
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      const centerX = col * cellW + cellW / 2;
-      const targetY = cols === 2 ? (row === 0 ? h * 0.28 : h * 0.68) : h * 0.44;
-      const startY = reducedMotion ? targetY : h + 40 + idx * 18;
-      const vxDir = idx % 2 === 0 ? 1 : -1;
+      const slot = mobileMode ? idx % 2 : idx;
+      const centerX = slot * cellW + cellW / 2;
+      const bottomY = h - 78;
 
       return {
         index: idx,
@@ -214,12 +259,12 @@ export function FruitCutterGame({
         displayLabel: opt.displayLabel,
         text: opt.text,
         x: centerX,
-        y: startY,
-        baseY: targetY,
-        vx: reducedMotion ? 0 : vxDir * (14 + idx * 4),
-        vy: reducedMotion ? 0 : -(h < 500 ? 190 : 210),
+        y: reducedMotion ? h * 0.45 : bottomY,
+        baseY: h * 0.45,
+        vx: 0,
+        vy: 0,
         angle: 0,
-        vAngle: reducedMotion ? 0 : (idx % 2 === 0 ? 0.35 : -0.35),
+        vAngle: 0,
         juiceColor: spec.juice,
         sliced: false,
         splitElapsed: 0,
@@ -229,6 +274,10 @@ export function FruitCutterGame({
     particlesRef.current = [];
     slashPointsRef.current = [];
     answerLockRef.current = false;
+    animTimeRef.current = 0;
+    pairTimeRef.current = 0;
+    setMobilePair(0);
+    mobilePairRef.current = 0;
     questionStartMsRef.current = Date.now();
     setFeedback(null);
     setTimeLeftSec(currentQ.remainingSec ?? timeLimit);
@@ -382,45 +431,83 @@ export function FruitCutterGame({
           ctx.clearRect(0, 0, w, h);
 
           if (!pausedRef.current) {
-            const cols = w < 640 ? 2 : 4;
-            const cellW = w / cols;
-            const padX = w < 640 ? 74 : 92;
+            const mobileMode = isMobileRef.current;
+            const visibleCount = mobileMode ? 2 : 4;
+            const cellW = w / visibleCount;
+            const cardW = mobileMode
+              ? Math.min(168, Math.max(128, Math.floor(cellW - 14)))
+              : Math.min(195, Math.max(96, Math.floor(cellW - 10)));
+            const halfCardPad = Math.min(cardW / 2 + 4, cellW * 0.49);
+            const activePair = mobilePairRef.current;
 
-            entitiesRef.current.forEach((ent, i) => {
-              const col = i % cols;
-              const laneMinX = col * cellW + Math.min(padX, cellW * 0.42);
-              const laneMaxX = (col + 1) * cellW - Math.min(padX, cellW * 0.42);
-
-              const row = Math.floor(i / cols);
-              const minY = cols === 2 ? (row === 0 ? 76 : h * 0.54) : 84;
-              const maxY = cols === 2 ? (row === 0 ? h * 0.44 : h - 82) : h - 84;
-
-              if (!reducedMotion) {
-                // Smooth gentle buoyancy bounce toward lane anchor (never offscreen, never overlapping)
-                ent.x += ent.vx * dt;
-                if (ent.x < laneMinX) {
-                  ent.x = laneMinX;
-                  ent.vx = Math.abs(ent.vx);
-                } else if (ent.x > laneMaxX) {
-                  ent.x = laneMaxX;
-                  ent.vx = -Math.abs(ent.vx);
-                }
-
-                // Springy vertical rise & slow float wave
-                const targetBob = ent.baseY + Math.sin(ts * 0.0018 + i * 1.4) * (cols === 2 ? 22 : 34);
-                const spring = (targetBob - ent.y) * 2.4;
-                ent.vy = (ent.vy + spring * dt) * Math.pow(0.28, dt);
-                ent.y += ent.vy * dt;
-
-                if (ent.y > maxY && Math.abs(ent.vy) < 40) ent.y = maxY;
-                if (ent.y < minY) {
-                  ent.y = minY;
-                  ent.vy = Math.abs(ent.vy) * 0.5;
+            // Advance smooth continuous motion clock only while actively playing (stops during pause & post-answer feedback)
+            if (!feedbackRef.current && !reducedMotion) {
+              animTimeRef.current += dt;
+              if (mobileMode) {
+                pairTimeRef.current += dt;
+                if (pairTimeRef.current >= MOBILE_WAVE_TOTAL_SEC) {
+                  pairTimeRef.current = 0;
+                  const nextP: 0 | 1 = activePair === 0 ? 1 : 0;
+                  mobilePairRef.current = nextP;
+                  setMobilePair(nextP);
                 }
               }
+            }
 
+            const t = animTimeRef.current;
+            const bottomLimit = mobileMode ? h - 122 : h - 82;
+
+            entitiesRef.current.forEach((ent, i) => {
+              const slot = mobileMode ? i % 2 : i;
+              const centerX = slot * cellW + cellW / 2;
+              const isVisibleNow = !mobileMode || (activePair === 0 ? i < 2 : i >= 2);
               const domNode = fruitDomRefs.current[i];
+
+              if (!isVisibleNow) {
+                // Keep hidden mobile pair smoothly parked off bottom edge and excluded from swipe hit tests
+                ent.x = -9999;
+                ent.y = -9999;
+                if (domNode) {
+                  domNode.style.visibility = 'hidden';
+                  domNode.style.pointerEvents = 'none';
+                }
+                return;
+              }
+
+              const profile = FRUIT_MOTION_PROFILES[i % FRUIT_MOTION_PROFILES.length];
+              const topLimit = Math.max(82, h * profile.peakFrac);
+
+              if (reducedMotion) {
+                ent.x = centerX;
+                ent.y = mobileMode ? h * 0.46 : h * 0.44;
+              } else if (mobileMode) {
+                if (feedbackRef.current) {
+                  // Hold visible pair smoothly readable when displaying answer feedback
+                  ent.x = centerX;
+                  ent.y = ent.y > h - 100 || ent.y < 70 ? h * 0.44 : ent.y;
+                } else {
+                  // Staggered continuous bottom -> top -> bottom wave per fruit in the active pair
+                  const localT = pairTimeRef.current - slot * MOBILE_FRUIT_STAGGER_SEC;
+                  const progress = Math.max(0, Math.min(1, localT / MOBILE_PAIR_CYCLE_SEC));
+                  const wave = 0.5 - 0.5 * Math.cos(progress * Math.PI * 2);
+                  const sway = Math.sin(t * profile.swayFreq + i * 1.3) * Math.min(8, Math.max(0, cellW / 2 - halfCardPad));
+                  ent.x = centerX + sway;
+                  ent.y = bottomLimit - wave * (bottomLimit - topLimit);
+                }
+              } else {
+                // Tablet & Desktop: all 4 fruits continuously loop smoothly bottom -> top -> bottom
+                // with independent speed, peak height, gentle lane sway, and start delay
+                const u = ((t + profile.delaySec) % profile.cycleSec) / profile.cycleSec;
+                const wave = 0.5 - 0.5 * Math.cos(u * Math.PI * 2);
+                const maxSway = Math.max(0, Math.min(profile.swayAmp, cellW / 2 - halfCardPad));
+                ent.x = centerX + Math.sin((t + profile.delaySec) * profile.swayFreq) * maxSway;
+                ent.y = bottomLimit - wave * (bottomLimit - topLimit);
+              }
+
               if (domNode) {
+                domNode.style.visibility = 'visible';
+                domNode.style.pointerEvents = 'auto';
+                domNode.style.width = `${cardW}px`;
                 domNode.style.transform = `translate3d(${ent.x}px, ${ent.y}px, 0) translate(-50%, -50%)`;
               }
             });
@@ -498,8 +585,9 @@ export function FruitCutterGame({
     const prev = prevPtrRef.current || pt;
     prevPtrRef.current = pt;
 
-    const hitRadius = window.innerWidth < 640 ? 64 : 74;
+    const hitRadius = isMobileRef.current ? 64 : 70;
     for (const ent of entitiesRef.current) {
+      if (ent.x < -1000) continue; // skip inactive mobile pair
       if (segmentIntersectsCircle(prev.x, prev.y, pt.x, pt.y, ent.x, ent.y, hitRadius)) {
         sliceFruit(ent.index);
         break;
@@ -574,7 +662,7 @@ export function FruitCutterGame({
           }`}>
             <Flame className="h-3.5 w-3.5" /> {combo}x
           </span>
-          <div className="relative rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-extrabold text-emerald-300">
+          <div className="relative rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-extrabold text-emerald-300 whitespace-nowrap">
             Score: {session.correctCount}
             {scorePop && (
               <span className="absolute -top-6 left-1/2 -translate-x-1/2 text-sm font-black text-[#C5F542] animate-bounce">
@@ -673,7 +761,7 @@ export function FruitCutterGame({
                   sliceFruit(idx);
                 }
               }}
-              className="absolute top-0 left-0 z-10 flex flex-col items-center w-[150px] sm:w-[195px] will-change-transform"
+              className="absolute top-0 left-0 z-10 flex flex-col items-center w-[156px] sm:w-[132px] md:w-[168px] lg:w-[195px] will-change-transform"
               style={{ transform: 'translate3d(50%, 100%, 0)' }}
             >
               <div className="relative flex flex-col items-center">
@@ -684,7 +772,7 @@ export function FruitCutterGame({
               </div>
 
               <div
-                className={`mt-1.5 w-full rounded-xl border px-2.5 py-2 text-center shadow-xl backdrop-blur-md transition-colors ${
+                className={`mt-1.5 w-full rounded-xl border px-1.5 sm:px-2 md:px-2.5 py-1.5 md:py-2 text-center shadow-xl backdrop-blur-md transition-colors ${
                   isCorrectHighlight
                     ? 'bg-emerald-600/90 border-emerald-300 text-white ring-2 ring-[#C5F542]'
                     : isWrongHighlight
@@ -692,13 +780,45 @@ export function FruitCutterGame({
                       : `bg-gradient-to-b ${spec.bg} bg-[#0F1B3D]/88 ${spec.border} text-white`
                 }`}
               >
-                <p className="text-xs sm:text-sm font-semibold leading-snug break-words line-clamp-4">
+                <p className="text-[11px] md:text-xs lg:text-sm font-semibold leading-snug break-words line-clamp-4">
                   {opt.text}
                 </p>
               </div>
             </div>
           );
         })}
+
+        {/* Mobile 2-Fruit Pair Switcher (always shows 2 spacious fruits at a time on mobile) */}
+        {isMobileView && !feedback && !paused && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            className="absolute bottom-2.5 inset-x-0 z-30 flex justify-center pointer-events-none"
+          >
+            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-black/75 border border-white/20 px-2 py-1 backdrop-blur-md text-[11px] font-bold">
+              <button
+                type="button"
+                id="btn-fruit-pair-ab"
+                onClick={() => switchMobilePair(0)}
+                className={`rounded-full px-3 py-1 transition-colors cursor-pointer ${
+                  mobilePair === 0 ? 'bg-[#C5F542] text-[#0B1437]' : 'text-white/75 hover:text-white'
+                }`}
+              >
+                A &amp; B
+              </button>
+              <button
+                type="button"
+                id="btn-fruit-pair-cd"
+                onClick={() => switchMobilePair(1)}
+                className={`rounded-full px-3 py-1 transition-colors cursor-pointer ${
+                  mobilePair === 1 ? 'bg-[#C5F542] text-[#0B1437]' : 'text-white/75 hover:text-white'
+                }`}
+              >
+                C &amp; D
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Feedback Banner */}
         {feedback && (
