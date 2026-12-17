@@ -15,6 +15,7 @@ interface Props {
   reducedMotion: boolean;
   onToggleReducedMotion: () => void;
   onCompleted: (result: SessionResultReview) => void;
+  onGoToGames?: () => void;
   onExit: () => void;
 }
 
@@ -158,6 +159,7 @@ export function FruitCutterGame({
   reducedMotion,
   onToggleReducedMotion,
   onCompleted,
+  onGoToGames,
   onExit,
 }: Props) {
   const [session, setSession] = useState<SafeSessionState>(initialSession);
@@ -616,10 +618,37 @@ export function FruitCutterGame({
     prevPtrRef.current = null;
   };
 
+  useEffect(() => {
+    if (!currentQ && !finalizing && !finalizeError) {
+      finalizeSessionNow();
+    }
+  }, [currentQ, finalizing, finalizeError, finalizeSessionNow]);
+
   if (!currentQ) {
     return (
-      <div className="rounded-3xl bg-[#0B1437] p-8 text-center text-white">
-        Loading next question...
+      <div className="rounded-3xl bg-[#0B1437] border border-white/15 p-8 text-center text-white space-y-4">
+        <p className="text-sm text-white/80">
+          {finalizeError || 'Finalizing Fruit Cutter level results...'}
+        </p>
+        <div className="flex flex-wrap justify-center gap-3">
+          {finalizeError && (
+            <button
+              type="button"
+              disabled={finalizing}
+              onClick={finalizeSessionNow}
+              className="rounded-full bg-[#C5F542] text-[#0B1437] px-5 py-2.5 text-xs font-extrabold cursor-pointer disabled:opacity-60"
+            >
+              {finalizing ? 'Saving...' : 'Retry Results'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onGoToGames || onExit}
+            className="rounded-full bg-white/15 hover:bg-white/25 text-white px-5 py-2.5 text-xs font-bold cursor-pointer"
+          >
+            Go Back to Games
+          </button>
+        </div>
       </div>
     );
   }

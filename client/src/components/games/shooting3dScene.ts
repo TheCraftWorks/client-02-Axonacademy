@@ -155,7 +155,7 @@ export function createBoardTexture(
       : highlight === 'wrong'
         ? 'INCORRECT SELECTION'
         : highlight === 'hovered'
-          ? 'CROSSHAIR LOCKED — CLICK TO FIRE'
+          ? 'SCOPE LOCKED — TAP FIRE TO SHOOT'
           : 'TARGET OPTION',
     232,
     51

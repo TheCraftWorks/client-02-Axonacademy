@@ -283,6 +283,15 @@ function StudentGameModePage() {
   }
 
   // ── GAMEPLAY SCREEN (Fruit Cutter, Scoped Shooting, or Community Level Session) ─
+  const goToGamesHub = () => {
+    setActiveSession(null);
+    setCompletedResult(null);
+    setBriefingLevel(null);
+    setInstructionsState(null);
+    setMode('hub');
+    loadCatalog();
+  };
+
   if (mode === 'playing' && activeSession) {
     if (selectedGame === 'fruit_cutter') {
       return (
@@ -295,6 +304,7 @@ function StudentGameModePage() {
             reducedMotion={reducedMotion}
             onToggleReducedMotion={toggleReducedMotion}
             onCompleted={handleGameCompleted}
+            onGoToGames={goToGamesHub}
             onExit={() => {
               setActiveSession(null);
               setMode('level_map');
@@ -316,6 +326,7 @@ function StudentGameModePage() {
             reducedMotion={reducedMotion}
             onToggleReducedMotion={toggleReducedMotion}
             onCompleted={handleGameCompleted}
+            onGoToGames={goToGamesHub}
             onExit={() => {
               setActiveSession(null);
               setMode('level_map');
@@ -334,6 +345,7 @@ function StudentGameModePage() {
         soundEnabled={soundEnabled}
         onToggleSound={toggleSound}
         onCompleted={handleGameCompleted}
+        onGoToGames={goToGamesHub}
         onExit={() => {
           setActiveSession(null);
           setMode('level_map');
@@ -350,8 +362,9 @@ function StudentGameModePage() {
         result={completedResult}
         courseTitle={currentCourse?.title || 'Course'}
         levels={levels}
+        retrying={startingSession}
         onRetry={() => {
-          setCompletedResult(null);
+          // Keep completedResult visible until launchLevelSession succeeds (avoids blank screen on API error)
           launchLevelSession(completedResult.levelNumber, true);
         }}
         onNextLevel={handleOpenNextLevelPopup}
@@ -360,14 +373,7 @@ function StudentGameModePage() {
           setMode('level_map');
           loadLevels(selectedGame, selectedCourseId);
         }}
-        onGoToGames={() => {
-          setActiveSession(null);
-          setCompletedResult(null);
-          setBriefingLevel(null);
-          setInstructionsState(null);
-          setMode('hub');
-          loadCatalog();
-        }}
+        onGoToGames={goToGamesHub}
       />
     );
   }
@@ -1125,10 +1131,10 @@ function StudentGameModePage() {
                   ]
                 : selectedGame === 'scoped_shooting'
                   ? [
-                      'Read the question at the top and review options A–D directly below the 3D arena.',
+                      'Read the question at the top and review the 4 options (A–D) below the 3D arena.',
                       'Aim manually with your mouse (desktop), finger drag or D-pad (mobile), or arrow keys.',
-                      'Toggle Scope View to zoom in clearly on distant boards A, B, C, and D — zero auto-aim.',
-                      'Click, tap, press Space, or hit Fire Shot to shoot the targeted board; misses let you aim again.',
+                      'Hovering onto any board auto-zooms the scope smoothly — you can also toggle Scope View manually.',
+                      'Auto-scope never shoots for you: tap Fire Shot, click the board, or press Space to fire manually.',
                     ]
                   : [
                       'Each question comes from your selected course’s approved Community & Question Bank pool.',
@@ -1197,6 +1203,7 @@ function CommunityLevelRunner({
   soundEnabled,
   onToggleSound,
   onCompleted,
+  onGoToGames,
   onExit,
 }: {
   session: SafeSessionState;
@@ -1204,6 +1211,7 @@ function CommunityLevelRunner({
   soundEnabled: boolean;
   onToggleSound: () => void;
   onCompleted: (result: SessionResultReview) => void;
+  onGoToGames: () => void;
   onExit: () => void;
 }) {
   const [session, setSession] = useState(initSession);
@@ -1311,20 +1319,37 @@ function CommunityLevelRunner({
     return () => clearInterval(t);
   }, [q?.questionId, limit, feedback, submitOpt]);
 
+  useEffect(() => {
+    if (!q && !finalizing && !finalizeError) {
+      finalizeCommunitySession();
+    }
+  }, [q, finalizing, finalizeError, finalizeCommunitySession]);
+
   if (!q) {
     return (
-      <div className="rounded-3xl bg-[#0B1437] border border-white/15 p-10 text-center text-white space-y-3">
-        <p className="text-sm text-white/75">{finalizeError || 'Finalizing Community Quiz level results...'}</p>
-        {finalizeError && (
+      <div className="rounded-3xl bg-[#0B1437] border border-white/15 p-8 text-center text-white space-y-4">
+        <p className="text-sm text-white/80">
+          {finalizeError || 'Finalizing Community Quiz level results...'}
+        </p>
+        <div className="flex flex-wrap justify-center gap-3">
+          {finalizeError && (
+            <button
+              type="button"
+              disabled={finalizing}
+              onClick={finalizeCommunitySession}
+              className="rounded-full bg-[#C5F542] text-[#0B1437] px-5 py-2.5 text-xs font-extrabold cursor-pointer disabled:opacity-60"
+            >
+              {finalizing ? 'Saving...' : 'Retry Results'}
+            </button>
+          )}
           <button
             type="button"
-            disabled={finalizing}
-            onClick={finalizeCommunitySession}
-            className="rounded-full bg-[#F4B400] text-[#0B1437] px-5 py-2 text-xs font-extrabold cursor-pointer"
+            onClick={onGoToGames}
+            className="rounded-full bg-white/15 hover:bg-white/25 text-white px-5 py-2.5 text-xs font-bold cursor-pointer"
           >
-            {finalizing ? 'Saving...' : 'Retry Results'}
+            Go Back to Games
           </button>
-        )}
+        </div>
       </div>
     );
   }

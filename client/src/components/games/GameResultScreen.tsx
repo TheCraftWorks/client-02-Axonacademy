@@ -9,6 +9,7 @@ interface Props {
   result: SessionResultReview;
   courseTitle: string;
   levels: GameLevelInfo[];
+  retrying?: boolean;
   onRetry: () => void;
   onNextLevel: (levelNumber: number) => void;
   onBackToMap: () => void;
@@ -19,6 +20,7 @@ export function GameResultScreen({
   result,
   courseTitle,
   levels,
+  retrying = false,
   onRetry,
   onNextLevel,
   onBackToMap,
@@ -97,7 +99,9 @@ export function GameResultScreen({
               <div className="mt-1 font-display text-2xl font-extrabold text-[#C5F542]">
                 {score.correctCount}/{score.totalQuestions}
               </div>
-              <div className="text-[10px] text-white/60 font-mono">{score.totalPoints} pts</div>
+              <div className="text-[10px] text-white/65 font-mono">
+                Pass: {result.settingsSnapshot.passMarkCount}/{score.totalQuestions} · {score.totalPoints} pts
+              </div>
             </div>
             <div className="rounded-2xl bg-white/10 border border-white/10 px-4 py-3 text-center">
               <div className="text-[11px] uppercase tracking-wider text-white/60">Accuracy</div>
@@ -126,16 +130,19 @@ export function GameResultScreen({
               <button
                 id="btn-play-again"
                 type="button"
+                disabled={retrying}
                 onClick={onRetry}
-                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-full bg-[#C5F542] hover:brightness-105 text-[#0B1437] px-7 py-3 text-sm font-black shadow-lg transition-all cursor-pointer"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-full bg-[#C5F542] hover:brightness-105 text-[#0B1437] px-7 py-3 text-sm font-black shadow-lg transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
               >
-                <RotateCcw className="h-4 w-4" /> PLAY AGAIN
+                <RotateCcw className={`h-4 w-4 ${retrying ? 'animate-spin' : ''}`} />
+                {retrying ? `STARTING LEVEL ${result.levelNumber}...` : `PLAY AGAIN – LEVEL ${result.levelNumber}`}
               </button>
               <button
                 id="btn-go-back-games"
                 type="button"
+                disabled={retrying}
                 onClick={onGoToGames}
-                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white px-7 py-3 text-sm font-bold transition-colors cursor-pointer"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white px-7 py-3 text-sm font-bold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
               >
                 <ChevronLeft className="h-4 w-4" /> GO BACK TO GAMES
               </button>
