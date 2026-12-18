@@ -105,6 +105,14 @@ export const gameAudio = {
     playTone(523 + boost, 659 + boost, 0.14, 'sine', 0.18, 0);
     playTone(659 + boost, 880 + boost, 0.22, 'triangle', 0.18, 0.09);
   },
+  correctCelebration(enabled: boolean, combo = 1) {
+    if (!enabled) return;
+    const boost = Math.min(combo - 1, 4) * 30;
+    playTone(523.25 + boost, 523.25 + boost, 0.12, 'triangle', 0.16, 0);
+    playTone(659.25 + boost, 659.25 + boost, 0.12, 'triangle', 0.17, 0.07);
+    playTone(783.99 + boost, 783.99 + boost, 0.14, 'triangle', 0.18, 0.14);
+    playTone(1046.5 + boost, 1046.5 + boost, 0.34, 'sine', 0.2, 0.22);
+  },
   wrongBuzz(enabled: boolean) {
     if (!enabled) return;
     playTone(210, 130, 0.28, 'sawtooth', 0.11, 0);

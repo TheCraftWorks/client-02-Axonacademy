@@ -39,8 +39,29 @@ export interface GameCourseSummary {
   }>;
 }
 
+export interface GameSubjectSummary {
+  _id: string; // ObjectId string or 'general' for legacy course-wide unassigned bank
+  name: string;
+  description?: string;
+  sourceType: string;
+  isActive: boolean;
+  isGeneral: boolean;
+  initialLevels: number;
+  displayOrder: number;
+  approvedQuestionCount: number;
+  totalLevels: number;
+  readyLevelsCount: number;
+  completedLevels: number;
+  currentUnlockedLevel: number;
+  totalPoints: number;
+  bestScore: number;
+  accuracyPercent: number;
+  lastPlayedAt?: string | null;
+}
+
 export interface GameLevelInfo {
   _id: string;
+  subjectRef?: string | null;
   levelNumber: number;
   title: string;
   description: string;
@@ -96,6 +117,8 @@ export interface SafeCurrentQuestion {
 export interface SafeSessionState {
   _id: string;
   program: string;
+  subjectRef?: string | null;
+  subjectName?: string;
   gameType: GameType;
   levelNumber: number;
   status: 'in_progress' | 'completed' | 'abandoned' | 'expired';
@@ -137,6 +160,8 @@ export interface AnswerSubmitResult {
 export interface SessionResultReview {
   sessionId: string;
   program: string;
+  subjectRef?: string | null;
+  subjectName?: string;
   gameType: GameType;
   levelNumber: number;
   status: string;
@@ -262,10 +287,16 @@ async function gameFetch<T = any>(path: string, options: RequestInit = {}): Prom
 }
 
 export const gameApi = {
-  // Catalog & Progress
+  // Catalog, Subjects & Progress
   getCatalog: () => gameFetch<{ success: boolean; games: GameCatalogEntry[]; defaults: any; courses: GameCourseSummary[] }>('/catalog'),
-  getLevels: (gameType: GameType, programId: string) =>
-    gameFetch<{ success: boolean; levels: GameLevelInfo[]; totalLevels: number }>(`/${gameType}/levels?programId=${encodeURIComponent(programId)}`),
+  getSubjects: (programId: string, gameType: GameType = 'fruit_cutter') =>
+    gameFetch<{ success: boolean; programId: string; gameType: GameType; subjects: GameSubjectSummary[] }>(
+      `/subjects?programId=${encodeURIComponent(programId)}&gameType=${encodeURIComponent(gameType)}`
+    ),
+  getLevels: (gameType: GameType, programId: string, subjectId: string = 'general') =>
+    gameFetch<{ success: boolean; levels: GameLevelInfo[]; totalLevels: number }>(
+      `/${gameType}/levels?programId=${encodeURIComponent(programId)}&subjectId=${encodeURIComponent(subjectId || 'general')}`
+    ),
   getMyProgress: () => gameFetch<any>('/me/progress'),
   getLeaderboard: (scope: 'overall' | 'course' | 'weekly', programId?: string) =>
     gameFetch<{ success: boolean; entries: LeaderboardRow[]; myRank: LeaderboardRow | null; visibility: string }>(
@@ -273,7 +304,7 @@ export const gameApi = {
     ),
 
   // Shared Sessions Engine
-  startSession: (payload: { programId: string; gameType: GameType; levelNumber: number; forceNew?: boolean }) =>
+  startSession: (payload: { programId: string; subjectId?: string | null; gameType: GameType; levelNumber: number; forceNew?: boolean }) =>
     gameFetch<{ success: boolean; resumed: boolean; session: SafeSessionState }>('/sessions', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -291,7 +322,7 @@ export const gameApi = {
     }),
 
   // Community Quiz
-  getCommunityQuestions: (params: { programId?: string; level?: string | number; topic?: string; search?: string; sort?: string; scope?: 'feed' | 'mine'; page?: number }) => {
+  getCommunityQuestions: (params: { programId?: string; subjectId?: string; level?: string | number; topic?: string; search?: string; sort?: string; scope?: 'feed' | 'mine'; page?: number }) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== '' && v !== null) qs.set(k, String(v));
@@ -300,6 +331,7 @@ export const gameApi = {
   },
   submitCommunityQuestion: (payload: {
     programId: string;
+    subjectId?: string;
     subject?: string;
     topic: string;
     levelNumber: number;
@@ -374,15 +406,29 @@ export const gameApi = {
       body: JSON.stringify({ action, note }),
     }),
 
-  // Admin Levels, Settings & Analytics
-  getAdminLevels: (programId: string, gameType: GameType) =>
-    gameFetch<{ success: boolean; levels: GameLevelInfo[] }>(`/admin/levels?programId=${encodeURIComponent(programId)}&gameType=${gameType}`),
+  // Admin Subjects, Levels, Settings & Analytics
+  getStaffSubjects: (programId: string, gameType: GameType = 'fruit_cutter') =>
+    gameFetch<{ success: boolean; subjects: GameSubjectSummary[] }>(
+      `/staff/subjects?programId=${encodeURIComponent(programId)}&gameType=${encodeURIComponent(gameType)}`
+    ),
+  syncSubjects: (programId: string) =>
+    gameFetch<any>('/admin/subjects/sync', { method: 'POST', body: JSON.stringify({ programId }) }),
+  createSubject: (payload: { programId: string; name: string; description?: string; initialLevels?: number | null }) =>
+    gameFetch<any>('/admin/subjects', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSubject: (subjectId: string, payload: any) =>
+    gameFetch<any>(`/admin/subjects/${encodeURIComponent(subjectId)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  autoAssignQuestionsToSubjects: (programId: string) =>
+    gameFetch<any>('/admin/subjects/auto-assign-questions', { method: 'POST', body: JSON.stringify({ programId }) }),
+  getAdminLevels: (programId: string, gameType: GameType, subjectId: string = 'general') =>
+    gameFetch<{ success: boolean; levels: GameLevelInfo[] }>(
+      `/admin/levels?programId=${encodeURIComponent(programId)}&subjectId=${encodeURIComponent(subjectId || 'general')}&gameType=${gameType}`
+    ),
   createAdminLevel: (payload: any) =>
     gameFetch<any>('/admin/levels', { method: 'POST', body: JSON.stringify(payload) }),
   updateAdminLevel: (levelId: string, payload: any) =>
     gameFetch<any>(`/admin/levels/${encodeURIComponent(levelId)}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  autoMapLevels: (programId: string, gameType: GameType) =>
-    gameFetch<any>('/admin/levels/auto-map', { method: 'POST', body: JSON.stringify({ programId, gameType }) }),
+  autoMapLevels: (programId: string, gameType: GameType, subjectId: string = 'general') =>
+    gameFetch<any>('/admin/levels/auto-map', { method: 'POST', body: JSON.stringify({ programId, subjectId, gameType }) }),
   getSettings: () => gameFetch<any>('/admin/settings'),
   updateSettings: (payload: any) => gameFetch<any>('/admin/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   getAnalytics: (params: Record<string, string | number | undefined>) => {

@@ -27,6 +27,7 @@ const gameQuestionSchema = new mongoose.Schema({
   program: { type: mongoose.Schema.Types.ObjectId, ref: 'Program', required: true },
   courseName: { type: String, default: '', trim: true },
   classroom: { type: mongoose.Schema.Types.ObjectId, ref: 'Classroom', default: null },
+  subjectRef: { type: mongoose.Schema.Types.ObjectId, ref: 'GameSubject', default: null },
   subject: { type: String, default: '', trim: true },
   topic: { type: String, default: 'General', trim: true },
   subtopic: { type: String, default: '', trim: true },
@@ -129,6 +130,7 @@ gameQuestionSchema.pre('save', function preSaveHash(next) {
 gameQuestionSchema.index({ program: 1, status: 1, allowedGames: 1, suggestedLevel: 1 });
 gameQuestionSchema.index({ status: 1, 'source.type': 1, createdAt: -1 });
 gameQuestionSchema.index({ createdBy: 1, createdAt: -1 });
+gameQuestionSchema.index({ program: 1, subjectRef: 1, status: 1, allowedGames: 1, suggestedLevel: 1 });
 gameQuestionSchema.index({ program: 1, topic: 1, difficulty: 1 });
 
 const GameQuestion = mongoose.model('GameQuestion', gameQuestionSchema);

@@ -6,6 +6,7 @@ const rateLimit = require('express-rate-limit');
 const GameConfig = require('../models/game/GameConfig');
 const GameLevel = require('../models/game/GameLevel');
 const GameQuestion = require('../models/game/GameQuestion');
+const GameSubject = require('../models/game/GameSubject');
 const GameSession = require('../models/game/GameSession');
 const GameLevelProgress = require('../models/game/GameLevelProgress');
 const CommunityAttempt = require('../models/game/CommunityAttempt');
@@ -45,6 +46,15 @@ const {
   executePdfExtractionJob,
   importExistingQuizQuestions,
 } = require('../services/game/pdfAiService');
+const {
+  invalidateSubjectCache,
+  isGeneralSubjectId,
+  buildSubjectRefQuery,
+  normalizeSubjectRefStorage,
+  syncCourseSubjects,
+  listCourseSubjectsWithStats,
+  autoAssignQuestionsToSubjects,
+} = require('../services/game/subjectService');
 
 const pdfUpload = multer({
   storage: multer.memoryStorage(),
@@ -270,7 +280,7 @@ router.get('/me/progress', async (req, res, next) => {
       GameLevelProgress.find({ student: req.user._id }).populate('program', 'title').sort({ lastPlayedAt: -1 }).lean(),
       GameSession.find({ student: req.user._id, status: { $in: ['completed', 'in_progress'] } })
         .populate('program', 'title')
-        .select('program gameType levelNumber status score startedAt completedAt currentIndex questionItems')
+        .select('program subjectRef subjectName gameType levelNumber status score startedAt completedAt currentIndex questionItems')
         .sort({ updatedAt: -1 })
         .limit(20)
         .lean(),
@@ -358,6 +368,8 @@ router.get('/me/progress', async (req, res, next) => {
         sessionId: s._id,
         course: s.program?.title || 'Course',
         programId: s.program?._id || s.program,
+        subjectRef: s.subjectRef ? String(s.subjectRef) : null,
+        subjectName: s.subjectName || 'General Course Bank',
         gameType: s.gameType,
         levelNumber: s.levelNumber,
         status: s.status,
@@ -480,15 +492,45 @@ router.get('/leaderboard', async (req, res, next) => {
   }
 });
 
-// POST /sessions → Start or resume a server-authoritative game level session
+// GET /subjects?programId=...&gameType=... → Dynamic subjects synced from existing course classrooms/folders/syllabus + student progress
+router.get('/subjects', async (req, res, next) => {
+  try {
+    const { programId, gameType = 'fruit_cutter' } = req.query;
+    if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
+      return res.status(400).json({ success: false, message: 'Valid programId is required' });
+    }
+    if (!validateGameType(gameType)) {
+      return res.status(400).json({ success: false, message: 'Invalid gameType' });
+    }
+    if (!(await canUserAccessProgram(req.user, programId))) {
+      return res.status(403).json({ success: false, message: 'You are not enrolled in this course' });
+    }
+    const config = await getOrCreateGameConfig();
+    const subjects = await listCourseSubjectsWithStats({
+      user: req.user,
+      programId,
+      gameType,
+      config,
+      includeInactive: false,
+    });
+    res.json({ success: true, programId, gameType, subjects });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /sessions → Start or resume a server-authoritative game level session (course + subject + game + level)
 router.post('/sessions', async (req, res, next) => {
   try {
-    const { programId, gameType, levelNumber, forceNew } = req.body || {};
+    const { programId, subjectId = null, gameType, levelNumber, forceNew } = req.body || {};
     if (!validateGameType(gameType)) {
       return res.status(400).json({ success: false, message: 'Invalid gameType' });
     }
     if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
       return res.status(400).json({ success: false, message: 'Valid programId is required' });
+    }
+    if (!isGeneralSubjectId(subjectId) && !mongoose.Types.ObjectId.isValid(subjectId)) {
+      return res.status(400).json({ success: false, message: 'Invalid subjectId' });
     }
     const lvlNum = Number(levelNumber);
     if (!Number.isInteger(lvlNum) || lvlNum < 1) {
@@ -501,6 +543,7 @@ router.post('/sessions', async (req, res, next) => {
     const { resumed, session } = await startOrResumeSession({
       user: req.user,
       programId,
+      subjectId,
       gameType,
       levelNumber: lvlNum,
       forceNew: Boolean(forceNew),
@@ -535,6 +578,7 @@ router.get('/sessions/:sessionId', async (req, res, next) => {
       const nextProg = await GameLevelProgress.findOne({
         student: req.user._id,
         program: session.program,
+        subjectRef: buildSubjectRefQuery(session.subjectRef || null),
         gameType: session.gameType,
         levelNumber: session.levelNumber + 1,
       }).lean();
@@ -594,7 +638,7 @@ router.post('/sessions/:sessionId/complete', async (req, res, next) => {
 // GET /community/questions → Filtered published community feed (never leaks answer before answering!)
 router.get('/community/questions', async (req, res, next) => {
   try {
-    const { programId, level, topic, search, sort = 'latest', scope = 'feed', page = 1, limit = 20 } = req.query;
+    const { programId, subjectId, level, topic, search, sort = 'latest', scope = 'feed', page = 1, limit = 20 } = req.query;
     const accessibleCourses = await getUserAccessiblePrograms(req.user);
     const allowedProgramIds = accessibleCourses.map((c) => c._id);
 
@@ -613,6 +657,10 @@ router.get('/community/questions', async (req, res, next) => {
       filter.program = new mongoose.Types.ObjectId(programId);
     } else if (!isAdminUser(req.user) && scope !== 'mine') {
       filter.program = { $in: allowedProgramIds };
+    }
+    if (subjectId && subjectId !== 'all') {
+      if (isGeneralSubjectId(subjectId)) filter.subjectRef = { $in: [null] };
+      else if (mongoose.Types.ObjectId.isValid(subjectId)) filter.subjectRef = new mongoose.Types.ObjectId(subjectId);
     }
 
     if (level && Number(level) >= 1) {
@@ -698,7 +746,7 @@ router.get('/community/questions', async (req, res, next) => {
 // POST /community/questions → Upload Community Question (server stamps verified identity; students wait approval by default)
 router.post('/community/questions', communitySubmitLimiter, async (req, res, next) => {
   try {
-    const { programId, allowedGames, referenceNote } = req.body || {};
+    const { programId, subjectId, allowedGames, referenceNote } = req.body || {};
     if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
       return res.status(400).json({ success: false, message: 'Valid course (programId) is required' });
     }
@@ -707,6 +755,14 @@ router.post('/community/questions', communitySubmitLimiter, async (req, res, nex
     const program = await Program.findById(programId).lean();
     if (!program) {
       return res.status(404).json({ success: false, message: 'Course not found' });
+    }
+    let subjectDoc = null;
+    if (!isGeneralSubjectId(subjectId)) {
+      if (!mongoose.Types.ObjectId.isValid(subjectId)) {
+        return res.status(400).json({ success: false, message: 'Invalid subjectId' });
+      }
+      subjectDoc = await GameSubject.findOne({ _id: subjectId, program: program._id }).lean();
+      if (!subjectDoc) return res.status(404).json({ success: false, message: 'Selected subject not found in this course' });
     }
 
     const isStaff = isStaffUser(req.user);
@@ -750,6 +806,8 @@ router.post('/community/questions', communitySubmitLimiter, async (req, res, nex
       program: program._id,
       courseName: program.title,
       ...validated.data,
+      subjectRef: subjectDoc ? subjectDoc._id : null,
+      subject: subjectDoc ? subjectDoc.name : validated.data.subject,
       source: {
         type: isStaff ? (req.user.role === 'faculty' ? 'staff' : 'admin') : 'student_community',
         referenceNote: String(referenceNote || '').trim().slice(0, 300),
@@ -1005,10 +1063,149 @@ router.get('/staff/sources', async (req, res, next) => {
   }
 });
 
-// GET /staff/questions → List questions with moderation, source tracing, and duplicate filters
+// GET /staff/subjects → List real synced subjects for course (with readiness counts)
+router.get('/staff/subjects', async (req, res, next) => {
+  try {
+    const { programId, gameType = 'fruit_cutter' } = req.query;
+    if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
+      return res.status(400).json({ success: false, message: 'Valid programId is required' });
+    }
+    if (!(await canStaffManageProgram(req.user, programId))) {
+      return res.status(403).json({ success: false, message: 'No permission for this course' });
+    }
+    const config = await getOrCreateGameConfig();
+    const subjects = await listCourseSubjectsWithStats({
+      user: req.user,
+      programId,
+      gameType: validateGameType(gameType) ? gameType : 'fruit_cutter',
+      config,
+      includeInactive: true,
+    });
+    res.json({ success: true, programId, subjects });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /admin/subjects/sync → Force re-sync subjects from ClassroomFolder, ClassroomDocFolder & Program.syllabus
+router.post('/admin/subjects/sync', restrictTo('admin', 'superadmin', 'faculty'), async (req, res, next) => {
+  try {
+    const { programId } = req.body || {};
+    if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
+      return res.status(400).json({ success: false, message: 'Valid programId is required' });
+    }
+    if (!(await canStaffManageProgram(req.user, programId))) {
+      return res.status(403).json({ success: false, message: 'No permission for this course' });
+    }
+    invalidateSubjectCache(programId);
+    const synced = await syncCourseSubjects(programId, { force: true, actorId: req.user._id });
+    res.json({ success: true, count: synced.length, subjects: synced });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /admin/subjects → Create a new subject inside an existing course
+router.post('/admin/subjects', restrictTo('admin', 'superadmin'), async (req, res, next) => {
+  try {
+    const { programId, name, description = '', initialLevels = null } = req.body || {};
+    if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
+      return res.status(400).json({ success: false, message: 'Valid programId is required' });
+    }
+    const cleanName = String(name || '').trim();
+    if (cleanName.length < 2) {
+      return res.status(400).json({ success: false, message: 'Subject name is required' });
+    }
+    const normalizedKey = GameSubject.normalizeSubjectKey(cleanName);
+    const existing = await GameSubject.findOne({ program: programId, normalizedKey }).lean();
+    if (existing) {
+      return res.status(409).json({ success: false, message: 'A subject with this name already exists in this course.' });
+    }
+    const highest = await GameSubject.findOne({ program: programId }).sort({ displayOrder: -1 }).lean();
+    const created = await GameSubject.create({
+      program: programId,
+      name: cleanName,
+      normalizedKey,
+      description: String(description || '').trim(),
+      sourceType: 'admin',
+      initialLevels: initialLevels ? Math.max(1, Math.min(200, Number(initialLevels))) : null,
+      isActive: true,
+      displayOrder: (highest?.displayOrder || 0) + 1,
+      createdBy: req.user._id,
+    });
+    invalidateSubjectCache(programId);
+    await logGameAudit(req.user, {
+      action: 'admin_subject_created',
+      targetType: 'GameSubject',
+      targetId: created._id,
+      program: programId,
+      summary: `Created subject "${created.name}"`,
+    });
+    res.status(201).json({ success: true, subject: created });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /admin/subjects/:subjectId → Update subject settings (active, initialLevels, name, displayOrder)
+router.put('/admin/subjects/:subjectId', restrictTo('admin', 'superadmin'), async (req, res, next) => {
+  try {
+    const subj = await GameSubject.findById(req.params.subjectId);
+    if (!subj) return res.status(404).json({ success: false, message: 'Subject not found' });
+    const { name, description, initialLevels, isActive, displayOrder } = req.body || {};
+    if (name !== undefined && String(name).trim().length >= 2) {
+      subj.name = String(name).trim();
+    }
+    if (description !== undefined) subj.description = String(description).trim();
+    if (initialLevels !== undefined) {
+      subj.initialLevels = initialLevels === null || initialLevels === '' ? null : Math.max(1, Math.min(200, Number(initialLevels)));
+    }
+    if (isActive !== undefined) subj.isActive = Boolean(isActive);
+    if (displayOrder !== undefined) subj.displayOrder = Number(displayOrder);
+    await subj.save();
+    invalidateSubjectCache(subj.program);
+    if (typeof invalidateGameConfigCache === 'function') invalidateGameConfigCache();
+    await logGameAudit(req.user, {
+      action: 'admin_subject_updated',
+      targetType: 'GameSubject',
+      targetId: subj._id,
+      program: subj.program,
+      summary: `Updated subject "${subj.name}" (active=${subj.isActive}, initialLevels=${subj.initialLevels ?? 'default'})`,
+    });
+    res.json({ success: true, subject: subj });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /admin/subjects/auto-assign-questions → Conservatively assign unambiguous single-subject legacy questions
+router.post('/admin/subjects/auto-assign-questions', restrictTo('admin', 'superadmin', 'faculty'), async (req, res, next) => {
+  try {
+    const { programId } = req.body || {};
+    if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
+      return res.status(400).json({ success: false, message: 'Valid programId is required' });
+    }
+    if (!(await canStaffManageProgram(req.user, programId))) {
+      return res.status(403).json({ success: false, message: 'No permission for this course' });
+    }
+    const result = await autoAssignQuestionsToSubjects(programId, req.user._id);
+    await logGameAudit(req.user, {
+      action: 'subjects_auto_assigned',
+      targetType: 'GameSubject',
+      program: programId,
+      summary: `Auto-assigned ${result.assigned}/${result.scanned} unassigned questions (multi-match skipped: ${result.skippedMultiMatch})`,
+      metadata: result,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /staff/questions → List questions with moderation, source tracing, subject, and duplicate filters
 router.get('/staff/questions', async (req, res, next) => {
   try {
-    const { programId, status, sourceType, gameType, level, topic, search, page = 1, limit = 30 } = req.query;
+    const { programId, subjectId, status, sourceType, gameType, level, topic, search, page = 1, limit = 30 } = req.query;
     const filter = {};
 
     if (programId && mongoose.Types.ObjectId.isValid(programId)) {
@@ -1019,6 +1216,10 @@ router.get('/staff/questions', async (req, res, next) => {
     } else if (!isAdminUser(req.user)) {
       const allowedPrograms = await getUserAccessiblePrograms(req.user);
       filter.program = { $in: allowedPrograms.map((p) => p._id) };
+    }
+    if (subjectId && subjectId !== 'all') {
+      if (isGeneralSubjectId(subjectId)) filter.subjectRef = { $in: [null] };
+      else if (mongoose.Types.ObjectId.isValid(subjectId)) filter.subjectRef = new mongoose.Types.ObjectId(subjectId);
     }
 
     if (status && status !== 'all') filter.status = status;
@@ -1059,7 +1260,7 @@ router.get('/staff/questions', async (req, res, next) => {
 // POST /staff/questions → Staff/Admin directly creates verified question in Question Bank
 router.post('/staff/questions', async (req, res, next) => {
   try {
-    const { programId, status } = req.body || {};
+    const { programId, subjectId, status } = req.body || {};
     if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
       return res.status(400).json({ success: false, message: 'Valid programId is required' });
     }
@@ -1068,6 +1269,11 @@ router.post('/staff/questions', async (req, res, next) => {
     }
     const program = await Program.findById(programId).lean();
     if (!program) return res.status(404).json({ success: false, message: 'Course not found' });
+
+    let subjDoc = null;
+    if (!isGeneralSubjectId(subjectId) && mongoose.Types.ObjectId.isValid(subjectId)) {
+      subjDoc = await GameSubject.findOne({ _id: subjectId, program: program._id }).lean();
+    }
 
     const validated = validateAndFormatQuestionBody(req.body);
     if (validated.error) return res.status(400).json({ success: false, message: validated.error });
@@ -1081,6 +1287,8 @@ router.post('/staff/questions', async (req, res, next) => {
       program: program._id,
       courseName: program.title,
       ...validated.data,
+      subjectRef: subjDoc ? subjDoc._id : null,
+      subject: subjDoc ? subjDoc.name : validated.data.subject,
       source: {
         type: isAdminUser(req.user) ? 'admin' : 'staff',
         referenceNote: String(req.body.referenceNote || '').trim(),
@@ -1144,11 +1352,23 @@ router.put('/staff/questions/:id', async (req, res, next) => {
     const validated = validateAndFormatQuestionBody(merged);
     if (validated.error) return res.status(400).json({ success: false, message: validated.error });
 
+    if (req.body.subjectId !== undefined) {
+      if (isGeneralSubjectId(req.body.subjectId)) {
+        q.subjectRef = null;
+        q.subject = '';
+      } else if (mongoose.Types.ObjectId.isValid(req.body.subjectId)) {
+        const sDoc = await GameSubject.findOne({ _id: req.body.subjectId, program: q.program }).lean();
+        if (sDoc) {
+          q.subjectRef = sDoc._id;
+          q.subject = sDoc.name;
+        }
+      }
+    }
     q.questionText = validated.data.questionText;
     q.options = validated.data.options;
     q.explanation = validated.data.explanation;
     q.topic = validated.data.topic;
-    q.subject = validated.data.subject;
+    if (req.body.subjectId === undefined) q.subject = validated.data.subject;
     q.suggestedLevel = validated.data.suggestedLevel;
     q.difficulty = validated.data.difficulty;
     q.allowedGames = validated.data.allowedGames;
@@ -1263,7 +1483,7 @@ router.post('/staff/questions/:id/review', async (req, res, next) => {
 // POST /staff/questions/bulk-review → Bulk approve/publish/reject/map level & games
 router.post('/staff/questions/bulk-review', async (req, res, next) => {
   try {
-    const { questionIds, decision, suggestedLevel, allowedGames } = req.body || {};
+    const { questionIds, decision, suggestedLevel, allowedGames, subjectId } = req.body || {};
     if (!Array.isArray(questionIds) || questionIds.length === 0) {
       return res.status(400).json({ success: false, message: 'Select at least one question' });
     }
@@ -1296,6 +1516,18 @@ router.post('/staff/questions/bulk-review', async (req, res, next) => {
     }
     if (Array.isArray(allowedGames) && allowedGames.length > 0) {
       updateSet.allowedGames = allowedGames.filter((g) => GameQuestion.GAME_TYPES.includes(g));
+    }
+    if (subjectId !== undefined && subjectId !== '') {
+      if (isGeneralSubjectId(subjectId)) {
+        updateSet.subjectRef = null;
+        updateSet.subject = '';
+      } else if (mongoose.Types.ObjectId.isValid(subjectId)) {
+        const sDoc = await GameSubject.findById(subjectId).lean();
+        if (sDoc) {
+          updateSet.subjectRef = sDoc._id;
+          updateSet.subject = sDoc.name;
+        }
+      }
     }
 
     const cfg = await getOrCreateGameConfig();
@@ -1539,17 +1771,23 @@ router.post('/staff/generation-jobs/:id/retry', aiGenLimiter, async (req, res, n
 // POST /staff/import-quiz → Import existing verified MCQs from a Classroom Quiz into the Game Question Bank
 router.post('/staff/import-quiz', async (req, res, next) => {
   try {
-    const { quizId, programId, classroomId, targetLevel = 1, distributeAcrossLevels = true, allowedGames, autoApproveIfClean = false } = req.body || {};
+    const { quizId, programId, subjectId, classroomId, targetLevel = 1, distributeAcrossLevels = true, allowedGames, autoApproveIfClean = false } = req.body || {};
     if (!quizId || !mongoose.Types.ObjectId.isValid(quizId) || !programId || !mongoose.Types.ObjectId.isValid(programId)) {
       return res.status(400).json({ success: false, message: 'Valid quizId and programId are required' });
     }
     if (!(await canStaffManageProgram(req.user, programId))) {
       return res.status(403).json({ success: false, message: 'No permission for this course' });
     }
+    let subjDoc = null;
+    if (!isGeneralSubjectId(subjectId) && mongoose.Types.ObjectId.isValid(subjectId)) {
+      subjDoc = await GameSubject.findOne({ _id: subjectId, program: programId }).lean();
+    }
 
     const summary = await importExistingQuizQuestions({
       quizId,
       programId,
+      subjectId: subjDoc ? String(subjDoc._id) : null,
+      subjectName: subjDoc ? subjDoc.name : '',
       classroomId,
       targetLevel: Number(targetLevel) || 1,
       distributeAcrossLevels: Boolean(distributeAcrossLevels),
@@ -1644,48 +1882,51 @@ router.post('/staff/reports/:reportId/resolve', async (req, res, next) => {
 
 // ─── ADMIN GAME MANAGEMENT, UNLIMITED LEVELS (51+), SETTINGS & ANALYTICS ─────
 
-// GET /admin/levels → Full content readiness matrix for Levels 1..50 and 51+
+// GET /admin/levels → Full content readiness matrix scoped to (programId, subjectId, gameType)
 router.get('/admin/levels', restrictTo('admin', 'superadmin', 'faculty'), async (req, res, next) => {
   try {
-    const { programId, gameType = 'fruit_cutter' } = req.query;
+    const { programId, subjectId = null, gameType = 'fruit_cutter' } = req.query;
     if (!programId || !mongoose.Types.ObjectId.isValid(programId) || !validateGameType(gameType)) {
       return res.status(400).json({ success: false, message: 'Valid programId and gameType are required' });
     }
     if (!(await canStaffManageProgram(req.user, programId))) {
       return res.status(403).json({ success: false, message: 'No permission for this course' });
     }
-    const levels = await buildLevelsMap({ user: req.user, programId, gameType });
+    const levels = await buildLevelsMap({ user: req.user, programId, subjectId, gameType });
     res.json({ success: true, levels });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /admin/levels → Dynamically create Level 51, 52, ... 100+ (no code limit)
+// POST /admin/levels → Dynamically create Level 51, 52, ... 100+ scoped to (programId, subjectId, gameType)
 router.post('/admin/levels', restrictTo('admin', 'superadmin'), async (req, res, next) => {
   try {
-    const { programId, gameType, levelNumber, title, description, topicFilter, duplicateFromLevelNumber, configOverrides } = req.body || {};
+    const { programId, subjectId = null, gameType, levelNumber, title, description, topicFilter, duplicateFromLevelNumber, configOverrides } = req.body || {};
     if (!programId || !mongoose.Types.ObjectId.isValid(programId) || !validateGameType(gameType)) {
       return res.status(400).json({ success: false, message: 'Valid programId and gameType are required' });
     }
+    const subjStorage = normalizeSubjectRefStorage(subjectId);
+    const subjQuery = buildSubjectRefQuery(subjectId);
     const cfg = await getOrCreateGameConfig();
-    await ensureDefaultLevelsSeeded(programId, gameType, req.user._id);
+    await ensureDefaultLevelsSeeded(programId, gameType, req.user._id, subjStorage);
 
     let nextNum = Number(levelNumber);
     if (!nextNum || nextNum < 1) {
-      const highest = await GameLevel.findOne({ program: programId, gameType }).sort({ levelNumber: -1 }).lean();
+      const highest = await GameLevel.findOne({ program: programId, subjectRef: subjQuery, gameType }).sort({ levelNumber: -1 }).lean();
       nextNum = (highest?.levelNumber || Number(cfg?.defaults?.defaultInitialLevels || 50)) + 1;
     }
 
-    const exists = await GameLevel.findOne({ program: programId, gameType, levelNumber: nextNum }).lean();
+    const exists = await GameLevel.findOne({ program: programId, subjectRef: subjQuery, gameType, levelNumber: nextNum }).lean();
     if (exists) {
-      return res.status(409).json({ success: false, message: `Level ${nextNum} already exists for this course & game.` });
+      return res.status(409).json({ success: false, message: `Level ${nextNum} already exists for this subject & game.` });
     }
 
     let sourceDoc = null;
     if (duplicateFromLevelNumber) {
       sourceDoc = await GameLevel.findOne({
         program: programId,
+        subjectRef: subjQuery,
         gameType,
         levelNumber: Number(duplicateFromLevelNumber),
       }).lean();
@@ -1694,6 +1935,7 @@ router.post('/admin/levels', restrictTo('admin', 'superadmin'), async (req, res,
     const tierMeta = GameLevel.getDefaultTierMeta(nextNum);
     const created = await GameLevel.create({
       program: programId,
+      subjectRef: subjStorage,
       gameType,
       levelNumber: nextNum,
       title: String(title || `Level ${nextNum}`).trim(),
@@ -1769,23 +2011,26 @@ router.put('/admin/levels/:levelId', restrictTo('admin', 'superadmin', 'faculty'
   }
 });
 
-// POST /admin/levels/auto-map → Distribute approved unmapped course questions cleanly into underfilled levels (zero fabrication)
+// POST /admin/levels/auto-map → Distribute approved unmapped questions cleanly within the selected (programId, subjectId, gameType)
 router.post('/admin/levels/auto-map', restrictTo('admin', 'superadmin', 'faculty'), async (req, res, next) => {
   try {
-    const { programId, gameType = 'fruit_cutter' } = req.body || {};
+    const { programId, subjectId = null, gameType = 'fruit_cutter' } = req.body || {};
     if (!programId || !mongoose.Types.ObjectId.isValid(programId) || !validateGameType(gameType)) {
       return res.status(400).json({ success: false, message: 'Valid programId and gameType are required' });
     }
     if (!(await canStaffManageProgram(req.user, programId))) {
       return res.status(403).json({ success: false, message: 'No permission for this course' });
     }
+    const subjStorage = normalizeSubjectRefStorage(subjectId);
+    const subjQuery = buildSubjectRefQuery(subjectId);
 
-    await ensureDefaultLevelsSeeded(programId, gameType, req.user._id);
+    await ensureDefaultLevelsSeeded(programId, gameType, req.user._id, subjStorage);
     const config = await getOrCreateGameConfig();
     const [levels, approvedQuestions] = await Promise.all([
-      GameLevel.find({ program: programId, gameType, isActive: true }).sort({ levelNumber: 1 }),
+      GameLevel.find({ program: programId, subjectRef: subjQuery, gameType, isActive: true }).sort({ levelNumber: 1 }),
       GameQuestion.find({
         program: programId,
+        subjectRef: subjQuery,
         status: { $in: ['approved', 'published'] },
         allowedGames: gameType,
       }).sort({ suggestedLevel: 1, createdAt: 1 }).lean(),
@@ -1910,7 +2155,7 @@ router.put('/admin/settings', restrictTo('admin', 'superadmin'), async (req, res
 // GET /admin/analytics → Real database-backed analytics across games, courses, levels & students
 router.get('/admin/analytics', restrictTo('admin', 'superadmin', 'faculty'), async (req, res, next) => {
   try {
-    const { programId, gameType, level, search, startDate, endDate, status } = req.query;
+    const { programId, subjectId, gameType, level, search, startDate, endDate, status } = req.query;
 
     const sessionFilter = {};
     if (programId && mongoose.Types.ObjectId.isValid(programId)) {
@@ -1918,6 +2163,10 @@ router.get('/admin/analytics', restrictTo('admin', 'superadmin', 'faculty'), asy
     } else if (!isAdminUser(req.user)) {
       const allowedPrograms = await getUserAccessiblePrograms(req.user);
       sessionFilter.program = { $in: allowedPrograms.map((p) => p._id) };
+    }
+    if (subjectId && subjectId !== 'all') {
+      if (isGeneralSubjectId(subjectId)) sessionFilter.subjectRef = { $in: [null] };
+      else if (mongoose.Types.ObjectId.isValid(subjectId)) sessionFilter.subjectRef = new mongoose.Types.ObjectId(subjectId);
     }
     if (gameType && validateGameType(gameType)) sessionFilter.gameType = gameType;
     if (level && Number(level) >= 1) sessionFilter.levelNumber = Number(level);
@@ -2017,7 +2266,7 @@ router.get('/admin/analytics', restrictTo('admin', 'superadmin', 'faculty'), asy
       ca.sessions += 1;
       ca.points += sc.totalPoints || 0;
 
-      const rowKey = `${sId}:${progId}:${s.gameType}:${s.levelNumber}`;
+      const rowKey = `${sId}:${progId}:${s.subjectRef || 'general'}:${s.gameType}:${s.levelNumber}`;
       if (!studentTableMap.has(rowKey)) {
         studentTableMap.set(rowKey, {
           studentId: sId,
@@ -2025,6 +2274,8 @@ router.get('/admin/analytics', restrictTo('admin', 'superadmin', 'faculty'), asy
           studentLoginId: s.student?.userId || s.studentSnapshot?.userId || '',
           course: progTitle,
           programId: progId,
+          subjectRef: s.subjectRef ? String(s.subjectRef) : null,
+          subjectName: s.subjectName || 'General Course Bank',
           gameType: s.gameType,
           levelNumber: s.levelNumber,
           gamesPlayed: 0,
@@ -2084,7 +2335,8 @@ router.get('/admin/analytics', restrictTo('admin', 'superadmin', 'faculty'), asy
       studentRows = studentRows.filter((r) =>
         r.studentName.toLowerCase().includes(q) ||
         r.studentLoginId.toLowerCase().includes(q) ||
-        r.course.toLowerCase().includes(q)
+        r.course.toLowerCase().includes(q) ||
+        String(r.subjectName || '').toLowerCase().includes(q)
       );
     }
 
@@ -2206,24 +2458,27 @@ router.get('/admin/audit-logs', restrictTo('admin', 'superadmin'), async (req, r
   }
 });
 
-// GET /:gameType/levels?programId=... → Level map (1..50 seeded + any 51+ added by Admin)
+// GET /:gameType/levels?programId=...&subjectId=... → Level map strictly scoped to (programId, subjectId, gameType)
 // Kept after static /admin/* and /staff/* routes so literal prefixes never get shadowed by :gameType.
 router.get('/:gameType/levels', async (req, res, next) => {
   try {
     const { gameType } = req.params;
-    const { programId } = req.query;
+    const { programId, subjectId = null } = req.query;
     if (!validateGameType(gameType)) {
       return res.status(400).json({ success: false, message: 'Invalid gameType' });
     }
     if (!programId || !mongoose.Types.ObjectId.isValid(programId)) {
       return res.status(400).json({ success: false, message: 'Valid programId is required' });
     }
+    if (!isGeneralSubjectId(subjectId) && !mongoose.Types.ObjectId.isValid(subjectId)) {
+      return res.status(400).json({ success: false, message: 'Invalid subjectId' });
+    }
     if (!(await canUserAccessProgram(req.user, programId))) {
       return res.status(403).json({ success: false, message: 'You are not enrolled in this course' });
     }
 
-    const levels = await buildLevelsMap({ user: req.user, programId, gameType });
-    res.json({ success: true, gameType, programId, totalLevels: levels.length, levels });
+    const levels = await buildLevelsMap({ user: req.user, programId, subjectId, gameType });
+    res.json({ success: true, gameType, programId, subjectId: subjectId || 'general', totalLevels: levels.length, levels });
   } catch (err) {
     next(err);
   }

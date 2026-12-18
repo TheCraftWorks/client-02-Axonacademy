@@ -4,7 +4,7 @@ import {
   XCircle, UserCheck, ShieldCheck, Crown, Medal, Play, Sparkles, Clock
 } from 'lucide-react';
 import {
-  gameApi, type CommunityQuestionItem, type GameCourseSummary, type LeaderboardRow
+  gameApi, type CommunityQuestionItem, type GameCourseSummary, type GameSubjectSummary, type LeaderboardRow
 } from '@/lib/gameApi';
 import { useClassroomStore } from '@/lib/classroomStore';
 import { gameAudio } from '@/utils/gameAudio';
@@ -25,6 +25,8 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
 
   // Feed filters
   const [filterProgram, setFilterProgram] = useState<string>(selectedCourseId || '');
+  const [filterSubject, setFilterSubject] = useState<string>('all');
+  const [feedSubjects, setFeedSubjects] = useState<GameSubjectSummary[]>([]);
   const [filterLevel, setFilterLevel] = useState<string>('');
   const [filterTopic, setFilterTopic] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -37,6 +39,8 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
 
   // Upload form
   const [upProgramId, setUpProgramId] = useState<string>(selectedCourseId || courses[0]?._id || '');
+  const [upSubjectId, setUpSubjectId] = useState<string>('general');
+  const [upSubjects, setUpSubjects] = useState<GameSubjectSummary[]>([]);
   const [upSubject, setUpSubject] = useState('');
   const [upTopic, setUpTopic] = useState('');
   const [upLevel, setUpLevel] = useState<number>(1);
@@ -69,11 +73,40 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
     }
   }, [selectedCourseId]);
 
+  useEffect(() => {
+    if (!filterProgram) {
+      setFeedSubjects([]);
+      setFilterSubject('all');
+      return;
+    }
+    gameApi.getSubjects(filterProgram, 'community')
+      .then((res) => setFeedSubjects(res.subjects || []))
+      .catch(() => setFeedSubjects([]));
+  }, [filterProgram]);
+
+  useEffect(() => {
+    if (!upProgramId) {
+      setUpSubjects([]);
+      setUpSubjectId('general');
+      return;
+    }
+    gameApi.getSubjects(upProgramId, 'community')
+      .then((res) => {
+        const list = res.subjects || [];
+        setUpSubjects(list);
+        const firstReal = list.find((s) => !s.isGeneral);
+        setUpSubjectId(firstReal ? firstReal._id : 'general');
+        setUpSubject(firstReal ? firstReal.name : '');
+      })
+      .catch(() => setUpSubjects([]));
+  }, [upProgramId]);
+
   const loadFeed = useCallback(async (scopeMode: 'feed' | 'mine' = 'feed') => {
     setLoadingFeed(true);
     try {
       const res = await gameApi.getCommunityQuestions({
         programId: scopeMode === 'mine' ? '' : filterProgram,
+        subjectId: scopeMode === 'mine' ? '' : (filterSubject !== 'all' ? filterSubject : ''),
         level: filterLevel,
         topic: filterTopic,
         search: searchQuery,
@@ -86,7 +119,7 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
     } finally {
       setLoadingFeed(false);
     }
-  }, [filterProgram, filterLevel, filterTopic, searchQuery, sortBy]);
+  }, [filterProgram, filterSubject, filterLevel, filterTopic, searchQuery, sortBy]);
 
   const loadLeaderboard = useCallback(async () => {
     setLoadingLb(true);
@@ -152,8 +185,9 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
     try {
       const res = await gameApi.submitCommunityQuestion({
         programId: upProgramId,
+        subjectId: upSubjectId !== 'general' ? upSubjectId : undefined,
         subject: upSubject,
-        topic: upTopic || 'General',
+        topic: upTopic || upSubject || 'General',
         levelNumber: Number(upLevel) || 1,
         language: upLang,
         questionText: upText,
@@ -262,7 +296,7 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
       {(tab === 'answer' || tab === 'mine') && (
         <div className="space-y-4">
           {tab === 'answer' && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <div className="relative lg:col-span-2">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
@@ -274,12 +308,26 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
               </div>
               <select
                 value={filterProgram}
-                onChange={(e) => setFilterProgram(e.target.value)}
+                onChange={(e) => {
+                  setFilterProgram(e.target.value);
+                  setFilterSubject('all');
+                }}
                 className="rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-[#2D9CDB]"
               >
                 <option value="">All My Courses</option>
                 {courses.map((c) => (
                   <option key={c._id} value={c._id}>{c.title}</option>
+                ))}
+              </select>
+              <select
+                value={filterSubject}
+                onChange={(e) => setFilterSubject(e.target.value)}
+                disabled={!filterProgram}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-[#2D9CDB] disabled:bg-slate-50 disabled:text-slate-400"
+              >
+                <option value="all">All Subjects</option>
+                {feedSubjects.map((s) => (
+                  <option key={s._id} value={s._id}>{s.name}</option>
                 ))}
               </select>
               <input
@@ -459,7 +507,7 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
             </span>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Course *</label>
               <select
@@ -474,12 +522,30 @@ export function CommunityQuizPanel({ courses, selectedCourseId, soundEnabled, on
               </select>
             </div>
             <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Subject *</label>
+              <select
+                value={upSubjectId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setUpSubjectId(id);
+                  const found = upSubjects.find((s) => s._id === id);
+                  setUpSubject(found && !found.isGeneral ? found.name : '');
+                }}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#2D9CDB]"
+              >
+                <option value="general">General Course Bank</option>
+                {upSubjects.filter((s) => !s.isGeneral).map((s) => (
+                  <option key={s._id} value={s._id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Topic *</label>
               <input
                 required
                 value={upTopic}
                 onChange={(e) => setUpTopic(e.target.value)}
-                placeholder="e.g. Mooligai, Osteology"
+                placeholder="Enter topic name"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#2D9CDB]"
               />
             </div>

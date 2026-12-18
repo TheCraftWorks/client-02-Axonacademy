@@ -51,6 +51,8 @@ const gameSessionSchema = new mongoose.Schema({
     role: { type: String, default: 'student' },
   },
   program: { type: mongoose.Schema.Types.ObjectId, ref: 'Program', required: true },
+  subjectRef: { type: mongoose.Schema.Types.ObjectId, ref: 'GameSubject', default: null },
+  subjectName: { type: String, default: '', trim: true },
   classroom: { type: mongoose.Schema.Types.ObjectId, ref: 'Classroom', default: null },
   gameType: {
     type: String,
@@ -92,8 +94,8 @@ const gameSessionSchema = new mongoose.Schema({
   completionKey: { type: String, default: null },
 }, { timestamps: true });
 
-gameSessionSchema.index({ student: 1, program: 1, gameType: 1, levelNumber: 1, status: 1 });
-gameSessionSchema.index({ program: 1, gameType: 1, status: 1, completedAt: -1 });
+gameSessionSchema.index({ student: 1, program: 1, subjectRef: 1, gameType: 1, levelNumber: 1, status: 1 });
+gameSessionSchema.index({ program: 1, subjectRef: 1, gameType: 1, status: 1, completedAt: -1 });
 gameSessionSchema.index({ student: 1, completedAt: -1 });
 
 module.exports = mongoose.model('GameSession', gameSessionSchema);

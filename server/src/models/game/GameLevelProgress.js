@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const gameLevelProgressSchema = new mongoose.Schema({
   student: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   program: { type: mongoose.Schema.Types.ObjectId, ref: 'Program', required: true },
+  subjectRef: { type: mongoose.Schema.Types.ObjectId, ref: 'GameSubject', default: null },
   gameType: {
     type: String,
     enum: ['fruit_cutter', 'scoped_shooting', 'community'],
@@ -24,10 +25,10 @@ const gameLevelProgressSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 gameLevelProgressSchema.index(
-  { student: 1, program: 1, gameType: 1, levelNumber: 1 },
+  { student: 1, program: 1, subjectRef: 1, gameType: 1, levelNumber: 1 },
   { unique: true }
 );
-gameLevelProgressSchema.index({ program: 1, gameType: 1, passed: 1 });
+gameLevelProgressSchema.index({ program: 1, subjectRef: 1, gameType: 1, passed: 1 });
 gameLevelProgressSchema.index({ student: 1, lastPlayedAt: -1 });
 
 module.exports = mongoose.model('GameLevelProgress', gameLevelProgressSchema);

@@ -7,6 +7,7 @@ const gameLevelSchema = new mongoose.Schema({
     required: true,
   },
   program: { type: mongoose.Schema.Types.ObjectId, ref: 'Program', required: true },
+  subjectRef: { type: mongoose.Schema.Types.ObjectId, ref: 'GameSubject', default: null },
   classroom: { type: mongoose.Schema.Types.ObjectId, ref: 'Classroom', default: null },
   levelNumber: { type: Number, required: true, min: 1 }, // Uncapped: 1..50 and 51+
   title: { type: String, required: true, trim: true },
@@ -36,8 +37,8 @@ const gameLevelSchema = new mongoose.Schema({
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true });
 
-gameLevelSchema.index({ gameType: 1, program: 1, levelNumber: 1 }, { unique: true });
-gameLevelSchema.index({ program: 1, gameType: 1, displayOrder: 1, levelNumber: 1 });
+gameLevelSchema.index({ gameType: 1, program: 1, subjectRef: 1, levelNumber: 1 }, { unique: true });
+gameLevelSchema.index({ program: 1, subjectRef: 1, gameType: 1, displayOrder: 1, levelNumber: 1 });
 
 gameLevelSchema.statics.getDefaultTierMeta = function getDefaultTierMeta(levelNum) {
   const n = Number(levelNum) || 1;

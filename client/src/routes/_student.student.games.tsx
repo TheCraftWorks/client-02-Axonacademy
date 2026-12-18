@@ -2,10 +2,10 @@ import { createFileRoute } from '@tanstack/react-router';
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Gamepad2, Lock, CheckCircle2, Play,
-  Volume2, VolumeX, Eye, BarChart3, ChevronLeft, Clock, AlertCircle, RefreshCw, BookOpen, ArrowRight, Flame, Check, XCircle
+  Volume2, VolumeX, Eye, BarChart3, ChevronLeft, Clock, AlertCircle, RefreshCw, BookOpen, ArrowRight, Flame, Check, XCircle, Layers, ThumbsDown
 } from 'lucide-react';
 import {
-  gameApi, type GameCatalogEntry, type GameCourseSummary, type GameLevelInfo,
+  gameApi, type GameCatalogEntry, type GameCourseSummary, type GameLevelInfo, type GameSubjectSummary,
   type GameType, type SafeSessionState, type SessionResultReview
 } from '@/lib/gameApi';
 import { useClassroomStore } from '@/lib/classroomStore';
@@ -35,7 +35,7 @@ export const Route = createFileRoute('/_student/student/games')({
   component: StudentGameModePage,
 });
 
-type PageMode = 'hub' | 'course_select' | 'level_map' | 'community_hub' | 'playing' | 'result' | 'my_stats';
+type PageMode = 'hub' | 'course_select' | 'subject_select' | 'level_map' | 'community_hub' | 'playing' | 'result' | 'my_stats';
 
 function getTierRanges(maxLevel: number) {
   const ranges = [
@@ -60,6 +60,9 @@ function StudentGameModePage() {
   const [games, setGames] = useState<GameCatalogEntry[]>([]);
   const [courses, setCourses] = useState<GameCourseSummary[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+  const [subjects, setSubjects] = useState<GameSubjectSummary[]>([]);
+  const [loadingSubjects, setLoadingSubjects] = useState(false);
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('general');
   const [selectedGame, setSelectedGame] = useState<GameType>('fruit_cutter');
 
   // Levels state
@@ -125,11 +128,29 @@ function StudentGameModePage() {
     loadCatalog();
   }, []);
 
-  const loadLevels = useCallback(async (gType: GameType, progId: string): Promise<GameLevelInfo[]> => {
+  const loadSubjects = useCallback(async (gType: GameType, progId: string): Promise<GameSubjectSummary[]> => {
     if (!progId) return [];
+    setLoadingSubjects(true);
+    try {
+      const res = await gameApi.getSubjects(progId, gType);
+      const list = res.subjects || [];
+      setSubjects(list);
+      return list;
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to load course subjects');
+      setSubjects([]);
+      return [];
+    } finally {
+      setLoadingSubjects(false);
+    }
+  }, []);
+
+  const loadLevels = useCallback(async (gType: GameType, progId: string, subjId?: string): Promise<GameLevelInfo[]> => {
+    if (!progId) return [];
+    const effSubj = subjId ?? selectedSubjectId ?? 'general';
     setLoadingLevels(true);
     try {
-      const res = await gameApi.getLevels(gType, progId);
+      const res = await gameApi.getLevels(gType, progId, effSubj);
       const list = res.levels || [];
       setLevels(list);
       return list;
@@ -139,7 +160,7 @@ function StudentGameModePage() {
     } finally {
       setLoadingLevels(false);
     }
-  }, []);
+  }, [selectedSubjectId]);
 
   const loadMyStats = useCallback(async () => {
     setLoadingStats(true);
@@ -153,17 +174,33 @@ function StudentGameModePage() {
     }
   }, []);
 
-  const openGameLevelMap = (gType: GameType, overrideCourseId?: string) => {
+  // Flow step 2 -> 3: Selecting a course opens dynamic Subject Selection Screen
+  const openCourseSubjects = (gType: GameType, courseId: string) => {
+    if (!courseId) {
+      toast.error('Please select a course first');
+      return;
+    }
+    setSelectedCourseId(courseId);
+    setSelectedGame(gType);
+    setSubjects([]);
+    setMode('subject_select');
+    loadSubjects(gType, courseId);
+  };
+
+  // Flow step 3 -> 4: Selecting a subject opens that subject's independent levels (1..N)
+  const openGameLevelMap = (gType: GameType, overrideCourseId?: string, overrideSubjectId?: string) => {
     const cid = overrideCourseId || selectedCourseId;
     if (!cid) {
       toast.error('Please select a course first');
       return;
     }
+    const sid = overrideSubjectId || selectedSubjectId || 'general';
     setSelectedCourseId(cid);
+    setSelectedSubjectId(sid);
     setSelectedGame(gType);
     setTierTab('all');
     setMode('level_map');
-    loadLevels(gType, cid);
+    loadLevels(gType, cid, sid);
   };
 
   // Flow step 1 -> 2: Clicking ANY game opens Enrolled Course Selection Screen first!
@@ -178,6 +215,7 @@ function StudentGameModePage() {
     try {
       const res = await gameApi.startSession({
         programId: selectedCourseId,
+        subjectId: selectedSubjectId || 'general',
         gameType: selectedGame,
         levelNumber: lvlNum,
         forceNew,
@@ -205,7 +243,7 @@ function StudentGameModePage() {
   const handleOpenNextLevelPopup = async (nextNum: number) => {
     let target = levels.find((l) => l.levelNumber === nextNum && l.unlocked);
     if (!target) {
-      const fresh = await loadLevels(selectedGame, selectedCourseId);
+      const fresh = await loadLevels(selectedGame, selectedCourseId, selectedSubjectId);
       target = fresh.find((l) => l.levelNumber === nextNum);
     }
     setMode('level_map');
@@ -220,13 +258,19 @@ function StudentGameModePage() {
     setActiveSession(null);
     setCompletedResult(result);
     setMode('result');
-    loadLevels(selectedGame, selectedCourseId);
+    loadLevels(selectedGame, selectedCourseId, selectedSubjectId);
+    loadSubjects(selectedGame, selectedCourseId);
     loadCatalog();
   };
 
   const currentCourse = useMemo(
     () => courses.find((c) => c._id === selectedCourseId) || null,
     [courses, selectedCourseId]
+  );
+
+  const currentSubject = useMemo(
+    () => subjects.find((s) => s._id === selectedSubjectId) || null,
+    [subjects, selectedSubjectId]
   );
 
   const maxLevelNum = useMemo(
@@ -299,6 +343,7 @@ function StudentGameModePage() {
           <FruitCutterGame
             initialSession={activeSession}
             courseTitle={currentCourse?.title || 'Course'}
+            subjectName={currentSubject?.name || activeSession.subjectName}
             soundEnabled={soundEnabled}
             onToggleSound={toggleSound}
             reducedMotion={reducedMotion}
@@ -308,7 +353,7 @@ function StudentGameModePage() {
             onExit={() => {
               setActiveSession(null);
               setMode('level_map');
-              loadLevels(selectedGame, selectedCourseId);
+              loadLevels(selectedGame, selectedCourseId, selectedSubjectId);
             }}
           />
         </Suspense>
@@ -321,6 +366,7 @@ function StudentGameModePage() {
           <ScopedShootingGame
             initialSession={activeSession}
             courseTitle={currentCourse?.title || 'Course'}
+            subjectName={currentSubject?.name || activeSession.subjectName}
             soundEnabled={soundEnabled}
             onToggleSound={toggleSound}
             reducedMotion={reducedMotion}
@@ -330,7 +376,7 @@ function StudentGameModePage() {
             onExit={() => {
               setActiveSession(null);
               setMode('level_map');
-              loadLevels(selectedGame, selectedCourseId);
+              loadLevels(selectedGame, selectedCourseId, selectedSubjectId);
             }}
           />
         </Suspense>
@@ -342,6 +388,7 @@ function StudentGameModePage() {
       <CommunityLevelRunner
         session={activeSession}
         courseTitle={currentCourse?.title || 'Course'}
+        subjectName={currentSubject?.name || activeSession.subjectName}
         soundEnabled={soundEnabled}
         onToggleSound={toggleSound}
         onCompleted={handleGameCompleted}
@@ -349,7 +396,7 @@ function StudentGameModePage() {
         onExit={() => {
           setActiveSession(null);
           setMode('level_map');
-          loadLevels('community', selectedCourseId);
+          loadLevels('community', selectedCourseId, selectedSubjectId);
         }}
       />
     );
@@ -361,6 +408,7 @@ function StudentGameModePage() {
       <GameResultScreen
         result={completedResult}
         courseTitle={currentCourse?.title || 'Course'}
+        subjectName={currentSubject?.name || completedResult.subjectName}
         levels={levels}
         retrying={startingSession}
         onRetry={() => {
@@ -371,7 +419,7 @@ function StudentGameModePage() {
         onBackToMap={() => {
           setCompletedResult(null);
           setMode('level_map');
-          loadLevels(selectedGame, selectedCourseId);
+          loadLevels(selectedGame, selectedCourseId, selectedSubjectId);
         }}
         onGoToGames={goToGamesHub}
       />
@@ -443,14 +491,30 @@ function StudentGameModePage() {
               <span className="rounded-full bg-[#2D9CDB]/25 border border-[#2D9CDB]/40 px-3 py-1 font-semibold text-sky-200">
                 {courses.length} Enrolled Course{courses.length === 1 ? '' : 's'}
               </span>
-              {(mode === 'level_map' || mode === 'community_hub') && currentCourse && (
+              {(mode === 'level_map' || mode === 'subject_select' || mode === 'community_hub') && currentCourse && (
                 <span className="rounded-full bg-[#F4B400] text-[#0B1437] px-3 py-1 font-extrabold">
                   Course: {currentCourse.title}
                 </span>
               )}
+              {mode === 'level_map' && currentSubject && (
+                <span className="rounded-full bg-emerald-400/25 border border-emerald-300/40 text-emerald-100 px-3 py-1 font-bold">
+                  Subject: {currentSubject.name}
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap gap-2">
-              {(mode === 'level_map' || mode === 'community_hub') && (
+              {mode === 'level_map' && (
+                <button
+                  onClick={() => {
+                    setMode('subject_select');
+                    loadSubjects(selectedGame, selectedCourseId);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  <Layers className="h-3.5 w-3.5" /> Switch Subject
+                </button>
+              )}
+              {(mode === 'level_map' || mode === 'subject_select' || mode === 'community_hub') && (
                 <button
                   onClick={() => setMode('course_select')}
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 px-3.5 py-1.5 text-xs font-bold cursor-pointer"
@@ -691,10 +755,10 @@ function StudentGameModePage() {
                     selectedGame === 'community' ? (
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <button
-                          onClick={() => openGameLevelMap('community', c._id)}
+                          onClick={() => openCourseSubjects('community', c._id)}
                           className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0B1F3A] hover:bg-[#143058] text-white py-2.5 px-3 text-xs font-extrabold cursor-pointer"
                         >
-                          <Play className="h-3.5 w-3.5 fill-current" /> 50 Levels
+                          <Layers className="h-3.5 w-3.5" /> Select Subject
                         </button>
                         <button
                           onClick={() => {
@@ -708,11 +772,11 @@ function StudentGameModePage() {
                       </div>
                     ) : (
                       <button
-                        onClick={() => openGameLevelMap(selectedGame, c._id)}
+                        onClick={() => openCourseSubjects(selectedGame, c._id)}
                         className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0B1F3A] hover:bg-[#132C4E] text-white py-3 px-4 text-xs sm:text-sm font-extrabold shadow cursor-pointer"
                       >
-                        <Play className="h-4 w-4 fill-[#F4B400] text-[#F4B400]" />
-                        Start Game
+                        <Layers className="h-4 w-4 text-[#F4B400]" />
+                        Choose Subject
                       </button>
                     )
                   ) : (
@@ -727,6 +791,127 @@ function StudentGameModePage() {
         </div>
       )}
 
+      {/* ── STEP 3: DYNAMIC SUBJECT SELECTION (ACTUAL COURSE SUBJECTS FROM DB) ─── */}
+      {mode === 'subject_select' && (
+        <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-3.5">
+              <div className="grid h-12 w-12 place-items-center rounded-2xl bg-[#0B1F3A] text-[#F4B400] shrink-0">
+                <Layers className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#2D9CDB]">
+                  Step 3 · Choose a Subject in {currentCourse?.title}
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#0B1F3A]">
+                  {selectedGame === 'scoped_shooting'
+                    ? 'Precision Shooting Quiz'
+                    : games.find((g) => g.gameType === selectedGame)?.title}{' '}
+                  — Subjects
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-500">
+                  Every subject keeps its own separate levels, questions, and independent progress.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setMode('course_select')}
+              className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 hover:bg-slate-200 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+            >
+              <ChevronLeft className="h-4 w-4" /> Back to Courses
+            </button>
+          </div>
+
+          {loadingSubjects ? (
+            <div className="py-12 text-center text-sm text-slate-500">Loading subjects & level readiness...</div>
+          ) : subjects.length === 0 ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-8 text-center space-y-2">
+              <AlertCircle className="h-8 w-8 text-amber-500 mx-auto" />
+              <p className="text-sm font-bold text-amber-900">No subjects configured for this course yet.</p>
+              <p className="text-xs text-amber-800/80">Ask Staff/Admin to sync subjects from course folders or add subjects in Game Management.</p>
+            </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {subjects.map((subj) => {
+                const totalLvls = subj.totalLevels || 50;
+                const pct = totalLvls > 0 ? Math.min(100, Math.round((subj.completedLevels / totalLvls) * 100)) : 0;
+                return (
+                  <div
+                    key={subj._id}
+                    className={`rounded-2xl border p-5 flex flex-col justify-between space-y-4 transition-all hover:shadow-md ${
+                      subj.isGeneral
+                        ? 'border-[#F4B400]/50 bg-amber-50/40'
+                        : 'border-slate-200 bg-slate-50/60 hover:bg-white'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                          subj.isGeneral
+                            ? 'bg-amber-200/70 text-amber-900'
+                            : 'bg-sky-100 text-sky-800'
+                        }`}>
+                          {subj.isGeneral ? 'Existing Course Bank' : 'Subject'}
+                        </span>
+                        <span className="rounded-full bg-[#0B1F3A] text-[#F4B400] px-2.5 py-0.5 text-[10px] font-extrabold whitespace-nowrap">
+                          Lvl {subj.currentUnlockedLevel} Unlocked
+                        </span>
+                      </div>
+
+                      <div>
+                        <h3 className="font-display text-base sm:text-lg font-extrabold text-[#0B1F3A] break-words">
+                          {subj.name}
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {subj.approvedQuestionCount} approved Qs · {subj.readyLevelsCount}/{totalLvls} levels ready
+                        </p>
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-[11px] font-bold text-slate-600 mb-1">
+                          <span>Subject Progress</span>
+                          <span>{subj.completedLevels}/{totalLvls}</span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#2D9CDB] to-emerald-500 transition-all"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 rounded-xl bg-white border border-slate-200 p-2 text-center text-xs">
+                        <div>
+                          <div className="text-[10px] text-slate-400">Ready</div>
+                          <div className="font-bold text-[#0B1F3A]">{subj.readyLevelsCount}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">Best</div>
+                          <div className="font-bold text-emerald-700">{subj.bestScore}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">Points</div>
+                          <div className="font-bold text-amber-600">{subj.totalPoints}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => openGameLevelMap(selectedGame, selectedCourseId, subj._id)}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0B1F3A] hover:bg-[#143058] text-white py-2.5 px-4 text-xs font-extrabold shadow cursor-pointer"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-[#F4B400] text-[#F4B400]" />
+                      View Levels ({totalLvls})
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── COMMUNITY HUB ─────────────────────────────────────────────────────── */}
       {mode === 'community_hub' && (
         <Suspense fallback={<div className="rounded-3xl bg-white border border-slate-200 p-10 text-center text-sm text-slate-500">Loading Community Quiz Hub...</div>}>
@@ -734,21 +919,21 @@ function StudentGameModePage() {
             courses={courses}
             selectedCourseId={selectedCourseId}
             soundEnabled={soundEnabled}
-            onPlayLevelMap={() => openGameLevelMap('community')}
+            onPlayLevelMap={() => openCourseSubjects('community', selectedCourseId)}
           />
         </Suspense>
       )}
 
-      {/* ── DYNAMIC LEVEL MAP (LEVELS 1-50 & 51+) ─────────────────────────────── */}
+      {/* ── DYNAMIC SUBJECT LEVEL MAP (LEVELS 1-50 & 51+) ─────────────────────── */}
       {mode === 'level_map' && (
         <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0B1F3A]">
-                {selectedGame === 'scoped_shooting' ? 'Precision Shooting Quiz' : games.find((g) => g.gameType === selectedGame)?.title} — Level Map
+                {selectedGame === 'scoped_shooting' ? 'Precision Shooting Quiz' : games.find((g) => g.gameType === selectedGame)?.title} — {currentSubject?.name || 'Subject'} Levels
               </h2>
               <p className="text-xs sm:text-sm text-slate-500">
-                {levels.length} configured levels for <strong>{currentCourse?.title}</strong> ({levels.filter((l) => l.passed).length}/{levels.length} completed ·{' '}
+                {levels.length} configured levels for <strong>{currentCourse?.title}</strong> · <strong>{currentSubject?.name || 'Course Bank'}</strong> ({levels.filter((l) => l.passed).length}/{levels.length} completed ·{' '}
                 {levels.filter((l) => l.isContentReady).length} content-ready).
               </p>
             </div>
@@ -1200,6 +1385,7 @@ function StudentGameModePage() {
 function CommunityLevelRunner({
   session: initSession,
   courseTitle,
+  subjectName,
   soundEnabled,
   onToggleSound,
   onCompleted,
@@ -1208,6 +1394,7 @@ function CommunityLevelRunner({
 }: {
   session: SafeSessionState;
   courseTitle: string;
+  subjectName?: string;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onCompleted: (result: SessionResultReview) => void;
@@ -1364,7 +1551,7 @@ function CommunityLevelRunner({
             <ChevronLeft className="h-3.5 w-3.5" /> Level Map
           </button>
           <div className="text-xs font-bold text-[#F4B400]">
-            {courseTitle} · Community Level {session.levelNumber} · Q {q.index + 1}/{q.totalQuestions}
+            {courseTitle}{subjectName ? ` · ${subjectName}` : ''} · Community Level {session.levelNumber} · Q {q.index + 1}/{q.totalQuestions}
             <span className="text-sky-300 ml-2">Left: {Math.max(0, q.totalQuestions - q.index - (feedback ? 1 : 0))}</span>
           </div>
           <div className="flex items-center gap-2">
@@ -1438,11 +1625,11 @@ function CommunityLevelRunner({
             feedback.isCorrect ? 'border-emerald-400 bg-emerald-950/70' : 'border-rose-400 bg-rose-950/70'
           }`}>
             <div className="space-y-1 flex-1 min-w-[200px]">
-              <div className="font-bold flex items-center gap-1.5">
+              <div className="font-bold flex items-center gap-2">
                 {feedback.isCorrect ? (
-                  <><CheckCircle2 className="h-4 w-4 text-[#C5F542]" /> Correct! +1 Mark</>
+                  <><CheckCircle2 className="h-5 w-5 text-[#C5F542]" /> CORRECT ANSWER! +1 Point</>
                 ) : (
-                  <><XCircle className="h-4 w-4 text-rose-300" /> {feedback.outcome === 'timeout' ? `Time's Up! Correct Option: ${feedback.correctLabel}` : `Incorrect — Correct Option: ${feedback.correctLabel}`}</>
+                  <><ThumbsDown className="h-5 w-5 text-rose-300" /> {feedback.outcome === 'timeout' ? `TIME'S UP! Correct Option: ${feedback.correctLabel}` : `WRONG ANSWER! Correct Option: ${feedback.correctLabel}`}</>
                 )}
               </div>
               {feedback.explanation && <p className="opacity-90">{feedback.explanation}</p>}

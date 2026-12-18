@@ -619,13 +619,16 @@ async function executePdfExtractionJob(jobId, opts = {}) {
  * Imports verified 4-option MCQs from an existing Classroom Quiz into the Game Question Bank.
  * Never fabricates questions or blindly assumes option A is correct; unverified/mismatched items stay pending_review.
  */
-async function importExistingQuizQuestions({ quizId, programId, classroomId, targetLevel = 1, distributeAcrossLevels = false, allowedGames = ['fruit_cutter', 'scoped_shooting', 'community'], autoApproveIfClean = false, user }) {
+async function importExistingQuizQuestions({ quizId, programId, subjectId = null, subjectName = '', classroomId, targetLevel = 1, distributeAcrossLevels = false, allowedGames = ['fruit_cutter', 'scoped_shooting', 'community'], autoApproveIfClean = false, user }) {
   const [quiz, program] = await Promise.all([
     Quiz.findById(quizId).lean(),
     Program.findById(programId).lean(),
   ]);
   if (!quiz) throw new Error('Source quiz not found');
   if (!program) throw new Error('Target course not found');
+  const subjectRefVal = subjectId && subjectId !== 'general' && /^[0-9a-fA-F]{24}$/.test(String(subjectId))
+    ? subjectId
+    : null;
 
   const creatorSnapshot = getCreatorSnapshot(user);
   const questions = Array.isArray(quiz.questions) ? quiz.questions : [];
@@ -669,6 +672,8 @@ async function importExistingQuizQuestions({ quizId, programId, classroomId, tar
     const doc = await GameQuestion.create({
       program: program._id,
       courseName: program.title,
+      subjectRef: subjectRefVal,
+      subject: String(subjectName || '').trim(),
       classroom: classroomId || quiz.classroom || null,
       topic: quiz.title?.slice(0, 80) || 'Existing Quiz',
       language: detectLanguage(`${text} ${opts.map((o) => o.text).join(' ')}`),

@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { DarkCard } from '@/components/portal/PortalShell';
 import { useClassroomStore } from '@/lib/classroomStore';
-import { gameApi, type GameLevelInfo, type GameType } from '@/lib/gameApi';
+import { gameApi, type GameLevelInfo, type GameSubjectSummary, type GameType } from '@/lib/gameApi';
 import { toast } from 'sonner';
 
 const AdminGamesAnalyticsCharts = React.lazy(() =>
@@ -44,12 +44,15 @@ function AdminGameManagementPage() {
   const [qList, setQList] = useState<any[]>([]);
   const [qStatusSummary, setQStatusSummary] = useState<Record<string, number>>({});
   const [qFilterProg, setQFilterProg] = useState('');
+  const [qFilterSubject, setQFilterSubject] = useState('all');
+  const [qSubjects, setQSubjects] = useState<GameSubjectSummary[]>([]);
   const [qFilterStatus, setQFilterStatus] = useState('all');
   const [qFilterSource, setQFilterSource] = useState('all');
   const [qFilterLevel, setQFilterLevel] = useState('');
   const [qSearch, setQSearch] = useState('');
   const [selectedQIds, setSelectedQIds] = useState<string[]>([]);
   const [bulkLevel, setBulkLevel] = useState<number>(1);
+  const [bulkSubjectId, setBulkSubjectId] = useState<string>('');
   const [loadingQ, setLoadingQ] = useState(false);
   const [duplicateGroups, setDuplicateGroups] = useState<any[][] | null>(null);
 
@@ -58,6 +61,7 @@ function AdminGameManagementPage() {
   const [qModalOpen, setQModalOpen] = useState(false);
   const [qForm, setQForm] = useState({
     programId: '',
+    subjectId: 'general',
     topic: '',
     suggestedLevel: 1,
     questionText: '',
@@ -67,6 +71,7 @@ function AdminGameManagementPage() {
     status: 'published',
     allowedGames: ['fruit_cutter', 'scoped_shooting', 'community'] as GameType[],
   });
+  const [modalSubjects, setModalSubjects] = useState<GameSubjectSummary[]>([]);
 
   // AI / PDF / Existing Quiz Sources state
   const [sources, setSources] = useState<{ pdfDocuments: any[]; existingQuizzes: any[] }>({
@@ -80,14 +85,19 @@ function AdminGameManagementPage() {
   const [runningAi, setRunningAi] = useState(false);
   const [importingQuizId, setImportingQuizId] = useState<string | null>(null);
 
-  // Levels state
+  // Subject-wise Levels state
   const [lvlProgId, setLvlProgId] = useState('');
+  const [lvlSubjects, setLvlSubjects] = useState<GameSubjectSummary[]>([]);
+  const [lvlSubjectId, setLvlSubjectId] = useState<string>('general');
   const [lvlGame, setLvlGame] = useState<GameType>('fruit_cutter');
   const [levels, setLevels] = useState<GameLevelInfo[]>([]);
   const [loadingLvls, setLoadingLvls] = useState(false);
   const [newLvlNum, setNewLvlNum] = useState<number>(51);
   const [newLvlTitle, setNewLvlTitle] = useState('');
   const [creatingLvl, setCreatingLvl] = useState(false);
+  const [newSubjName, setNewSubjName] = useState('');
+  const [newSubjLevels, setNewSubjLevels] = useState<number>(50);
+  const [busySubjects, setBusySubjects] = useState(false);
 
   // Reports & Settings & Audit
   const [reports, setReports] = useState<any[]>([]);
@@ -130,11 +140,23 @@ function AdminGameManagementPage() {
     }
   }, [analProg, analGame, analSearch]);
 
+  useEffect(() => {
+    if (!qFilterProg) {
+      setQSubjects([]);
+      setQFilterSubject('all');
+      return;
+    }
+    gameApi.getStaffSubjects(qFilterProg, 'fruit_cutter')
+      .then((res) => setQSubjects(res.subjects || []))
+      .catch(() => setQSubjects([]));
+  }, [qFilterProg]);
+
   const loadQuestions = useCallback(async () => {
     setLoadingQ(true);
     try {
       const res = await gameApi.getStaffQuestions({
         programId: qFilterProg,
+        subjectId: qFilterSubject !== 'all' ? qFilterSubject : undefined,
         status: qFilterStatus,
         sourceType: qFilterSource,
         level: qFilterLevel,
@@ -147,7 +169,7 @@ function AdminGameManagementPage() {
     } finally {
       setLoadingQ(false);
     }
-  }, [qFilterProg, qFilterStatus, qFilterSource, qFilterLevel, qSearch]);
+  }, [qFilterProg, qFilterSubject, qFilterStatus, qFilterSource, qFilterLevel, qSearch]);
 
   const loadPipeline = useCallback(async () => {
     try {
@@ -165,11 +187,29 @@ function AdminGameManagementPage() {
     }
   }, []);
 
+  const loadLevelSubjects = useCallback(async (progId: string, gType: GameType) => {
+    if (!progId) return;
+    try {
+      const res = await gameApi.getStaffSubjects(progId, gType);
+      const list = res.subjects || [];
+      setLvlSubjects(list);
+      if (list.length > 0 && !list.some((s) => s._id === lvlSubjectId)) {
+        setLvlSubjectId(list[0]._id);
+      }
+    } catch {}
+  }, [lvlSubjectId]);
+
+  useEffect(() => {
+    if (tab === 'levels' && lvlProgId) {
+      loadLevelSubjects(lvlProgId, lvlGame);
+    }
+  }, [tab, lvlProgId, lvlGame]);
+
   const loadLevels = useCallback(async () => {
     if (!lvlProgId) return;
     setLoadingLvls(true);
     try {
-      const res = await gameApi.getAdminLevels(lvlProgId, lvlGame);
+      const res = await gameApi.getAdminLevels(lvlProgId, lvlGame, lvlSubjectId || 'general');
       const list = res.levels || [];
       setLevels(list);
       const highest = Math.max(50, ...list.map((l) => l.levelNumber));
@@ -179,7 +219,7 @@ function AdminGameManagementPage() {
     } finally {
       setLoadingLvls(false);
     }
-  }, [lvlProgId, lvlGame]);
+  }, [lvlProgId, lvlGame, lvlSubjectId]);
 
   const loadReports = useCallback(async () => {
     try {
@@ -212,10 +252,19 @@ function AdminGameManagementPage() {
     else if (tab === 'settings') loadSettingsAndAudit();
   }, [tab, loadAnalytics, loadQuestions, loadPipeline, loadLevels, loadReports, loadSettingsAndAudit]);
 
+  useEffect(() => {
+    if (!qModalOpen || !qForm.programId) return;
+    gameApi.getStaffSubjects(qForm.programId, 'fruit_cutter')
+      .then((res) => setModalSubjects(res.subjects || []))
+      .catch(() => setModalSubjects([]));
+  }, [qModalOpen, qForm.programId]);
+
   const openCreateQuestion = () => {
+    const prog = qFilterProg || courses[0]?._id || '';
     setEditingQ(null);
     setQForm({
-      programId: qFilterProg || courses[0]?._id || '',
+      programId: prog,
+      subjectId: qFilterSubject !== 'all' ? qFilterSubject : 'general',
       topic: '',
       suggestedLevel: 1,
       questionText: '',
@@ -235,6 +284,7 @@ function AdminGameManagementPage() {
     const rightIdx = Math.max(0, (q.options || []).findIndex((o: any) => o.isCorrect));
     setQForm({
       programId: q.program,
+      subjectId: q.subjectRef ? String(q.subjectRef) : 'general',
       topic: q.topic || 'General',
       suggestedLevel: q.suggestedLevel || 1,
       questionText: q.questionText || '',
@@ -281,9 +331,11 @@ function AdminGameManagementPage() {
         questionIds: selectedQIds,
         decision,
         suggestedLevel: bulkLevel,
+        ...(bulkSubjectId ? { subjectId: bulkSubjectId } : {}),
       });
       toast.success(`Updated ${res.modifiedCount} questions`);
       setSelectedQIds([]);
+      setBulkSubjectId('');
       loadQuestions();
     } catch (err: any) {
       toast.error(err?.message || 'Bulk action failed');
@@ -358,6 +410,7 @@ function AdminGameManagementPage() {
     try {
       await gameApi.createAdminLevel({
         programId: lvlProgId,
+        subjectId: lvlSubjectId || 'general',
         gameType: lvlGame,
         levelNumber: newLvlNum,
         title: newLvlTitle || `Level ${newLvlNum}`,
@@ -375,11 +428,60 @@ function AdminGameManagementPage() {
   const handleAutoMapLevels = async () => {
     if (!lvlProgId) return;
     try {
-      const res = await gameApi.autoMapLevels(lvlProgId, lvlGame);
+      const res = await gameApi.autoMapLevels(lvlProgId, lvlGame, lvlSubjectId || 'general');
       toast.success(res.message);
       loadLevels();
     } catch (err: any) {
       toast.error(err?.message || 'Auto-map failed');
+    }
+  };
+
+  const handleSyncCourseSubjects = async () => {
+    if (!lvlProgId) return;
+    setBusySubjects(true);
+    try {
+      const res = await gameApi.syncSubjects(lvlProgId);
+      toast.success(`Synced ${res.count} subject(s) from existing academic folders & syllabus.`);
+      loadLevelSubjects(lvlProgId, lvlGame);
+    } catch (err: any) {
+      toast.error(err?.message || 'Subject sync failed');
+    } finally {
+      setBusySubjects(false);
+    }
+  };
+
+  const handleAutoAssignQuestions = async () => {
+    if (!lvlProgId) return;
+    setBusySubjects(true);
+    try {
+      const res = await gameApi.autoAssignQuestionsToSubjects(lvlProgId);
+      toast.success(`Assigned ${res.assigned}/${res.scanned} unambiguous question(s). Combined multi-subject tests skipped (${res.skippedMultiMatch}) for manual review.`);
+      loadLevelSubjects(lvlProgId, lvlGame);
+      loadLevels();
+    } catch (err: any) {
+      toast.error(err?.message || 'Auto-assign failed');
+    } finally {
+      setBusySubjects(false);
+    }
+  };
+
+  const handleCreateSubject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lvlProgId || !newSubjName.trim()) return;
+    setBusySubjects(true);
+    try {
+      await gameApi.createSubject({
+        programId: lvlProgId,
+        name: newSubjName.trim(),
+        initialLevels: Math.max(1, Number(newSubjLevels) || 50),
+      });
+      toast.success(`Subject "${newSubjName.trim()}" added.`);
+      setNewSubjName('');
+      loadLevelSubjects(lvlProgId, lvlGame);
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not create subject');
+    } finally {
+      setBusySubjects(false);
     }
   };
 
@@ -575,7 +677,7 @@ function AdminGameManagementPage() {
                       <thead>
                         <tr className="border-b border-cream/10 text-left text-[10px] uppercase tracking-wider text-cream/55">
                           <th className="py-2 pr-3">Student</th>
-                          <th className="py-2 pr-3">Course</th>
+                          <th className="py-2 pr-3">Course / Subject</th>
                           <th className="py-2 pr-3">Game</th>
                           <th className="py-2 pr-3">Level</th>
                           <th className="py-2 pr-3">Plays</th>
@@ -600,7 +702,10 @@ function AdminGameManagementPage() {
                               <div className="font-semibold">{row.studentName}</div>
                               <div className="font-mono text-[10px] text-cream/50">{row.studentLoginId}</div>
                             </td>
-                            <td className="py-2.5 pr-3">{row.course}</td>
+                            <td className="py-2.5 pr-3">
+                              <div>{row.course}</div>
+                              <div className="text-[10px] text-sky-300">{row.subjectName || 'General Course Bank'}</div>
+                            </td>
                             <td className="py-2.5 pr-3 capitalize">{row.gameType.replace('_', ' ')}</td>
                             <td className="py-2.5 pr-3 font-mono">Lvl {row.levelNumber}</td>
                             <td className="py-2.5 pr-3 font-mono">{row.gamesPlayed}</td>
@@ -662,6 +767,16 @@ function AdminGameManagementPage() {
                     className="w-14 rounded bg-white border border-slate-200 px-2 py-0.5 text-xs font-medium text-[#0B1F3A]"
                     title="Target Level"
                   />
+                  <select
+                    value={bulkSubjectId}
+                    onChange={(e) => setBulkSubjectId(e.target.value)}
+                    className="rounded bg-white border border-slate-200 px-2 py-0.5 text-xs font-medium text-[#0B1F3A]"
+                    title="Assign Subject"
+                  >
+                    <option value="">Keep Subject</option>
+                    <option value="general">General Course Bank</option>
+                    {qSubjects.filter((s) => !s.isGeneral).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+                  </select>
                   <button onClick={() => handleBulkDecision('publish')} className="rounded-full bg-lime text-plum-dark px-3 py-1 font-bold cursor-pointer">
                     Bulk Approve & Map
                   </button>
@@ -672,16 +787,20 @@ function AdminGameManagementPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
               <input
                 value={qSearch}
                 onChange={(e) => setQSearch(e.target.value)}
                 placeholder="Search question, topic, source PDF..."
                 className="rounded-xl bg-cream/5 border border-cream/15 px-3 py-2 text-xs text-cream outline-none"
               />
-              <select value={qFilterProg} onChange={(e) => setQFilterProg(e.target.value)} className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer">
+              <select value={qFilterProg} onChange={(e) => { setQFilterProg(e.target.value); setQFilterSubject('all'); }} className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer">
                 <option value="">All Courses</option>
                 {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
+              </select>
+              <select value={qFilterSubject} disabled={!qFilterProg} onChange={(e) => setQFilterSubject(e.target.value)} className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer disabled:opacity-60">
+                <option value="all">All Subjects</option>
+                {qSubjects.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
               </select>
               <select value={qFilterStatus} onChange={(e) => setQFilterStatus(e.target.value)} className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer">
                 <option value="all">All Statuses</option>
@@ -954,9 +1073,63 @@ function AdminGameManagementPage() {
         </div>
       )}
 
-      {/* ── TAB 4: DYNAMIC LEVELS (1-50 & 51+ EXTENSION) ────────────────────── */}
+      {/* ── TAB 4: SUBJECT-WISE DYNAMIC LEVELS (1-50 & 51+ EXTENSION) ─────────── */}
       {tab === 'levels' && (
         <div className="space-y-5">
+          {/* Subject Sync & Management Strip */}
+          <DarkCard className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-lime uppercase tracking-wider">
+                Course Subjects ({lvlSubjects.filter((s) => !s.isGeneral).length} synced)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busySubjects || !lvlProgId}
+                  onClick={handleSyncCourseSubjects}
+                  className="rounded-full bg-cream/10 hover:bg-cream/20 border border-cream/15 px-3.5 py-1.5 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Sync Subjects from Existing Folders
+                </button>
+                <button
+                  type="button"
+                  disabled={busySubjects || !lvlProgId}
+                  onClick={handleAutoAssignQuestions}
+                  className="rounded-full bg-sky-500 hover:bg-sky-400 text-white px-3.5 py-1.5 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Auto-Tag Unambiguous Questions
+                </button>
+              </div>
+            </div>
+
+            {isAdmin && (
+              <form onSubmit={handleCreateSubject} className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  value={newSubjName}
+                  onChange={(e) => setNewSubjName(e.target.value)}
+                  placeholder="Add new subject name..."
+                  className="flex-1 min-w-[200px] rounded-xl bg-cream/5 border border-cream/15 px-3 py-1.5 text-xs text-cream"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={newSubjLevels}
+                  onChange={(e) => setNewSubjLevels(Math.max(1, Number(e.target.value) || 50))}
+                  className="w-24 rounded-xl bg-cream/5 border border-cream/15 px-3 py-1.5 text-xs text-cream"
+                  title="Initial levels count for this subject"
+                />
+                <button
+                  type="submit"
+                  disabled={busySubjects || !newSubjName.trim()}
+                  className="rounded-full bg-lime text-plum-dark px-4 py-1.5 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                >
+                  + Add Subject
+                </button>
+              </form>
+            )}
+          </DarkCard>
+
           <DarkCard className="p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <select
@@ -965,6 +1138,17 @@ function AdminGameManagementPage() {
                 className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
               >
                 {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
+              </select>
+              <select
+                value={lvlSubjectId}
+                onChange={(e) => setLvlSubjectId(e.target.value)}
+                className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer max-w-[260px]"
+              >
+                {lvlSubjects.map((s) => (
+                  <option key={s._id} value={s._id}>
+                    {s.name} ({s.approvedQuestionCount} Qs · {s.readyLevelsCount}/{s.totalLevels})
+                  </option>
+                ))}
               </select>
               <select
                 value={lvlGame}
@@ -979,7 +1163,7 @@ function AdminGameManagementPage() {
                 onClick={handleAutoMapLevels}
                 className="rounded-full bg-sky-500 hover:bg-sky-400 text-white px-4 py-2 text-xs font-bold cursor-pointer"
               >
-                Auto-Distribute Approved Questions
+                Auto-Distribute Subject Questions
               </button>
             </div>
 
@@ -1212,7 +1396,7 @@ function AdminGameManagementPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
           <form onSubmit={handleSaveQuestion} className="max-w-xl w-full rounded-3xl bg-[#1A0F33] border border-cream/15 p-6 text-cream space-y-4 shadow-2xl">
             <h3 className="font-display text-lg font-bold">{editingQ ? 'Edit Bank Question' : 'Add Question to Bank'}</h3>
-            <div className="grid grid-cols-3 gap-3 text-xs">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <select
                 value={qForm.programId}
                 disabled={Boolean(editingQ)}
@@ -1220,6 +1404,14 @@ function AdminGameManagementPage() {
                 className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
               >
                 {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
+              </select>
+              <select
+                value={qForm.subjectId}
+                onChange={(e) => setQForm({ ...qForm, subjectId: e.target.value })}
+                className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-xs font-medium text-[#0B1F3A] outline-none focus:border-[#F4B400] cursor-pointer"
+              >
+                <option value="general">General Course Bank</option>
+                {modalSubjects.filter((s) => !s.isGeneral).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
               </select>
               <input
                 required

@@ -8,6 +8,7 @@ import type { GameLevelInfo, SessionResultReview } from '@/lib/gameApi';
 interface Props {
   result: SessionResultReview;
   courseTitle: string;
+  subjectName?: string;
   levels: GameLevelInfo[];
   retrying?: boolean;
   onRetry: () => void;
@@ -19,6 +20,7 @@ interface Props {
 export function GameResultScreen({
   result,
   courseTitle,
+  subjectName,
   levels,
   retrying = false,
   onRetry,
@@ -57,7 +59,7 @@ export function GameResultScreen({
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-[#F4B400]">
               <Sparkles className="h-3.5 w-3.5" />
-              {courseTitle} · Level {result.levelNumber}
+              {courseTitle}{subjectName ? ` · ${subjectName}` : ''} · Level {result.levelNumber}
             </div>
             <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
               {score.passed ? 'Level Completed!' : 'Level Failed'}

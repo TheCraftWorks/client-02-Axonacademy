@@ -5,8 +5,15 @@ const GameLevel = require('../../models/game/GameLevel');
 const GameQuestion = require('../../models/game/GameQuestion');
 const GameSession = require('../../models/game/GameSession');
 const GameLevelProgress = require('../../models/game/GameLevelProgress');
+const GameSubject = require('../../models/game/GameSubject');
 const Program = require('../../models/Program');
 const { getCreatorSnapshot, isStaffUser, logGameAudit } = require('./gameAccess');
+const {
+  isGeneralSubjectId,
+  buildSubjectRefQuery,
+  normalizeSubjectRefStorage,
+  ensureSubjectIndexesMigrated,
+} = require('./subjectService');
 
 function shuffleArray(items) {
   const arr = [...items];
@@ -96,15 +103,24 @@ function getEffectiveSettings(configDoc, programId, levelDoc = null) {
  * Ensures initial configured levels (1..50 by default, configurable) exist as database records for (gameType, programId).
  * Preserves existing Level 1-15 rows safely via $setOnInsert and appends Levels 16-50; Admin can add 51+ anytime.
  */
-async function ensureDefaultLevelsSeeded(programId, gameType, actorId = null) {
+async function ensureDefaultLevelsSeeded(programId, gameType, actorId = null, subjectId = null) {
   if (!mongoose.Types.ObjectId.isValid(programId)) return;
+  await ensureSubjectIndexesMigrated();
   const cfg = await getOrCreateGameConfig();
-  const initialCount = Math.max(50, Number(cfg?.defaults?.defaultInitialLevels ?? 50));
-  const seedKey = `${String(programId)}:${gameType}:${initialCount}`;
+  const subjStorage = normalizeSubjectRefStorage(subjectId);
+  const subjQuery = buildSubjectRefQuery(subjectId);
+  let subjLevelsOverride = null;
+  if (subjStorage) {
+    const subjDoc = await GameSubject.findById(subjStorage).select('initialLevels').lean();
+    if (subjDoc?.initialLevels) subjLevelsOverride = Number(subjDoc.initialLevels);
+  }
+  const initialCount = Math.max(1, Number(subjLevelsOverride ?? cfg?.defaults?.defaultInitialLevels ?? 50));
+  const seedKey = `${String(programId)}:${subjStorage ? String(subjStorage) : 'general'}:${gameType}:${initialCount}`;
   if (_seededLevelsCache.has(seedKey)) return;
 
   const existingCount = await GameLevel.countDocuments({
     program: programId,
+    subjectRef: subjQuery,
     gameType,
     levelNumber: { $lte: initialCount },
   });
@@ -118,10 +134,11 @@ async function ensureDefaultLevelsSeeded(programId, gameType, actorId = null) {
     const meta = GameLevel.getDefaultTierMeta(lvl);
     ops.push({
       updateOne: {
-        filter: { program: programId, gameType, levelNumber: lvl },
+        filter: { program: programId, subjectRef: subjStorage, gameType, levelNumber: lvl },
         update: {
           $setOnInsert: {
             program: programId,
+            subjectRef: subjStorage,
             gameType,
             levelNumber: lvl,
             title: `Level ${lvl}`,
@@ -152,9 +169,12 @@ async function ensureDefaultLevelsSeeded(programId, gameType, actorId = null) {
 }
 
 /**
- * Returns approved/published eligible questions for a given level without ever fabricating data.
+ * Returns approved/published eligible questions strictly scoped to (programId, subjectId, gameType, level).
+ * Never mixes questions from different subjects and never fabricates data.
  */
-async function resolveLevelQuestionPool(programId, gameType, levelDoc) {
+async function resolveLevelQuestionPool(programId, gameType, levelDoc, subjectId = null) {
+  const effectiveSubj = subjectId !== undefined && subjectId !== null ? subjectId : (levelDoc.subjectRef ?? null);
+  const subjQuery = buildSubjectRefQuery(effectiveSubj);
   const mappedIds = Array.isArray(levelDoc.mappedQuestions)
     ? levelDoc.mappedQuestions.map((m) => m.question).filter(Boolean)
     : [];
@@ -164,6 +184,7 @@ async function resolveLevelQuestionPool(programId, gameType, levelDoc) {
     mappedDocs = await GameQuestion.find({
       _id: { $in: mappedIds },
       program: programId,
+      subjectRef: subjQuery,
       status: { $in: ['approved', 'published'] },
       allowedGames: gameType,
     }).lean();
@@ -183,6 +204,7 @@ async function resolveLevelQuestionPool(programId, gameType, levelDoc) {
   if (levelDoc.useCourseLevelPool !== false) {
     const poolQuery = {
       program: programId,
+      subjectRef: subjQuery,
       status: { $in: ['approved', 'published'] },
       allowedGames: gameType,
       suggestedLevel: levelDoc.levelNumber,
@@ -198,27 +220,32 @@ async function resolveLevelQuestionPool(programId, gameType, levelDoc) {
 }
 
 /**
- * Builds level map (Levels 1..50 + any 51+ added by Admin) with readiness and unlock status for student.
+ * Builds level map (Levels 1..N configured + any extensions added by Admin) scoped strictly to (programId, subjectId, gameType).
  */
-async function buildLevelsMap({ user, programId, gameType }) {
-  await ensureDefaultLevelsSeeded(programId, gameType, user._id);
+async function buildLevelsMap({ user, programId, subjectId = null, gameType }) {
+  const subjStorage = normalizeSubjectRefStorage(subjectId);
+  const subjQuery = buildSubjectRefQuery(subjectId);
+  await ensureDefaultLevelsSeeded(programId, gameType, user._id, subjStorage);
   const config = await getOrCreateGameConfig();
 
   const [levels, progressList, eligibleQuestions, pendingApprovalCount, inProgressSessions] = await Promise.all([
-    GameLevel.find({ program: programId, gameType }).sort({ displayOrder: 1, levelNumber: 1 }).lean(),
-    GameLevelProgress.find({ student: user._id, program: programId, gameType }).lean(),
+    GameLevel.find({ program: programId, subjectRef: subjQuery, gameType }).sort({ displayOrder: 1, levelNumber: 1 }).lean(),
+    GameLevelProgress.find({ student: user._id, program: programId, subjectRef: subjQuery, gameType }).lean(),
     GameQuestion.find({
       program: programId,
+      subjectRef: subjQuery,
       status: { $in: ['approved', 'published'] },
       allowedGames: gameType,
     }).select('_id suggestedLevel topic').lean(),
     GameQuestion.countDocuments({
       program: programId,
+      subjectRef: subjQuery,
       status: { $in: ['pending_review', 'draft'] },
     }),
     GameSession.find({
       student: user._id,
       program: programId,
+      subjectRef: subjQuery,
       gameType,
       status: 'in_progress',
     }).select('_id levelNumber currentIndex answers').lean(),
@@ -277,6 +304,7 @@ async function buildLevelsMap({ user, programId, gameType }) {
 
     return {
       _id: lvl._id,
+      subjectRef: lvl.subjectRef ? String(lvl.subjectRef) : null,
       levelNumber: lvl.levelNumber,
       title: lvl.title,
       description: lvl.description,
@@ -351,6 +379,8 @@ function buildSafeSessionState(session) {
   return {
     _id: session._id,
     program: session.program,
+    subjectRef: session.subjectRef ? String(session.subjectRef) : null,
+    subjectName: session.subjectName || '',
     gameType: session.gameType,
     levelNumber: session.levelNumber,
     status: session.status,
@@ -366,17 +396,25 @@ function buildSafeSessionState(session) {
   };
 }
 
-async function startOrResumeSession({ user, programId, gameType, levelNumber, forceNew = false }) {
-  await ensureDefaultLevelsSeeded(programId, gameType, user._id);
+async function startOrResumeSession({ user, programId, subjectId = null, gameType, levelNumber, forceNew = false }) {
+  const subjStorage = normalizeSubjectRefStorage(subjectId);
+  const subjQuery = buildSubjectRefQuery(subjectId);
+  await ensureDefaultLevelsSeeded(programId, gameType, user._id, subjStorage);
 
-  const [program, config, levelDoc] = await Promise.all([
+  const [program, subjectDoc, config, levelDoc] = await Promise.all([
     Program.findById(programId).lean(),
+    subjStorage ? GameSubject.findOne({ _id: subjStorage, program: programId }).lean() : Promise.resolve(null),
     getOrCreateGameConfig(),
-    GameLevel.findOne({ program: programId, gameType, levelNumber }).lean(),
+    GameLevel.findOne({ program: programId, subjectRef: subjQuery, gameType, levelNumber }).lean(),
   ]);
 
   if (!program) {
     const err = new Error('Course not found');
+    err.status = 404;
+    throw err;
+  }
+  if (!isGeneralSubjectId(subjectId) && (!subjectDoc || subjectDoc.isActive === false)) {
+    const err = new Error('Selected subject is not available in this course');
     err.status = 404;
     throw err;
   }
@@ -400,12 +438,12 @@ async function startOrResumeSession({ user, programId, gameType, levelNumber, fo
     throw err;
   }
 
-  // Check unlock authorization (server authoritative!)
+  // Check unlock authorization strictly scoped to (student, course, subject, game, level)
   const staffBypass = isStaffUser(user);
   if (levelNumber > 1 && !staffBypass) {
     const [ownProg, prevProg] = await Promise.all([
-      GameLevelProgress.findOne({ student: user._id, program: programId, gameType, levelNumber }).lean(),
-      GameLevelProgress.findOne({ student: user._id, program: programId, gameType, levelNumber: levelNumber - 1 }).lean(),
+      GameLevelProgress.findOne({ student: user._id, program: programId, subjectRef: subjQuery, gameType, levelNumber }).lean(),
+      GameLevelProgress.findOne({ student: user._id, program: programId, subjectRef: subjQuery, gameType, levelNumber: levelNumber - 1 }).lean(),
     ]);
     if (!ownProg?.unlocked && !prevProg?.passed) {
       const err = new Error(`Level ${levelNumber} is locked. Complete Level ${levelNumber - 1} with at least ${eff.passMarkCount} correct answers first.`);
@@ -418,6 +456,7 @@ async function startOrResumeSession({ user, programId, gameType, levelNumber, fo
   const existingSession = await GameSession.findOne({
     student: user._id,
     program: programId,
+    subjectRef: subjQuery,
     gameType,
     levelNumber,
     status: 'in_progress',
@@ -437,6 +476,7 @@ async function startOrResumeSession({ user, programId, gameType, levelNumber, fo
     const completedCount = await GameSession.countDocuments({
       student: user._id,
       program: programId,
+      subjectRef: subjQuery,
       gameType,
       levelNumber,
       status: 'completed',
@@ -448,7 +488,7 @@ async function startOrResumeSession({ user, programId, gameType, levelNumber, fo
     }
   }
 
-  const pool = await resolveLevelQuestionPool(programId, gameType, levelDoc);
+  const pool = await resolveLevelQuestionPool(programId, gameType, levelDoc, subjStorage);
   if (pool.length < eff.questionsPerLevel) {
     const err = new Error(`Level ${levelNumber} is not ready yet (${pool.length}/${eff.questionsPerLevel} approved questions available).`);
     err.status = 409;
@@ -495,6 +535,8 @@ async function startOrResumeSession({ user, programId, gameType, levelNumber, fo
       role: user.role,
     },
     program: programId,
+    subjectRef: subjStorage,
+    subjectName: subjectDoc?.name || 'General Course Bank',
     classroom: levelDoc.classroom || null,
     gameType,
     levelNumber,
@@ -723,6 +765,8 @@ function formatSessionResultReview(session, nextLevelUnlocked = false) {
   return {
     sessionId: session._id,
     program: session.program,
+    subjectRef: session.subjectRef ? String(session.subjectRef) : null,
+    subjectName: session.subjectName || '',
     gameType: session.gameType,
     levelNumber: session.levelNumber,
     status: session.status,
@@ -749,10 +793,14 @@ async function completeSession({ user, sessionId }) {
     throw err;
   }
 
+  const existingSubjStorage = existing.subjectRef ? existing.subjectRef : null;
+  const existingSubjQuery = buildSubjectRefQuery(existingSubjStorage);
+
   if (existing.status === 'completed') {
     const nextProg = await GameLevelProgress.findOne({
       student: user._id,
       program: existing.program,
+      subjectRef: existingSubjQuery,
       gameType: existing.gameType,
       levelNumber: existing.levelNumber + 1,
     }).lean();
@@ -825,16 +873,18 @@ async function completeSession({ user, sessionId }) {
     const nextProg = await GameLevelProgress.findOne({
       student: user._id,
       program: existing.program,
+      subjectRef: existingSubjQuery,
       gameType: existing.gameType,
       levelNumber: existing.levelNumber + 1,
     }).lean();
     return formatSessionResultReview(reload, Boolean(nextProg?.unlocked));
   }
 
-  // Upsert Student Level Progress
+  // Upsert Student Level Progress strictly scoped to (student, course, subject, game, level)
   const prevProgress = await GameLevelProgress.findOne({
     student: user._id,
     program: existing.program,
+    subjectRef: existingSubjQuery,
     gameType: existing.gameType,
     levelNumber: existing.levelNumber,
   }).lean();
@@ -850,6 +900,7 @@ async function completeSession({ user, sessionId }) {
     {
       student: user._id,
       program: existing.program,
+      subjectRef: existingSubjStorage,
       gameType: existing.gameType,
       levelNumber: existing.levelNumber,
     },
@@ -874,7 +925,7 @@ async function completeSession({ user, sessionId }) {
     { upsert: true, new: true }
   );
 
-  // Unlock next level dynamically (works for 1->2 ... 50->51 ... 100->101!)
+  // Unlock next level ONLY within the exact same (student, course, subject, game)
   let nextLevelUnlocked = false;
   if (nextPassed) {
     const nextNum = existing.levelNumber + 1;
@@ -882,6 +933,7 @@ async function completeSession({ user, sessionId }) {
       {
         student: user._id,
         program: existing.program,
+        subjectRef: existingSubjStorage,
         gameType: existing.gameType,
         levelNumber: nextNum,
       },
