@@ -18,6 +18,8 @@ export interface PlayerCharacterRig {
   leftShoulder: THREE.Group;
   blasterTip: THREE.Object3D;
   muzzleFlash: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  victoryGlowRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  victoryAura: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
 }
 
 export interface AnswerBoard3D {
@@ -46,6 +48,9 @@ export interface Projectile3D {
 export interface Particle3D {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
+  rotVel?: THREE.Vector3;
+  gravity?: number;
+  swayPhase?: number;
   life: number;
   maxLife: number;
 }
@@ -556,6 +561,29 @@ export function createPlayerCharacter(highQuality: boolean): PlayerCharacterRig 
   capBrim.position.set(0, 0.19, -0.19);
   head.add(capBrim);
 
+  // Expressive front face (-Z) so the player smiles happily when turning to celebrate
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+  const cheekMat = new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.45 });
+  const smileMat = new THREE.MeshBasicMaterial({ color: 0x991b1b });
+  const eyeGeo = new THREE.SphereGeometry(0.023, 8, 8);
+  const shineGeo = new THREE.SphereGeometry(0.008, 6, 6);
+  [-0.068, 0.068].forEach((ex) => {
+    const eye = new THREE.Mesh(eyeGeo, eyeMat);
+    eye.position.set(ex, 0.155, -0.172);
+    head.add(eye);
+    const shine = new THREE.Mesh(shineGeo, shoeMat);
+    shine.position.set(ex - 0.006, 0.162, -0.19);
+    head.add(shine);
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), cheekMat);
+    cheek.scale.set(1.2, 0.7, 0.4);
+    cheek.position.set(ex * 1.45, 0.115, -0.166);
+    head.add(cheek);
+  });
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.011, 6, 12, Math.PI), smileMat);
+  smile.rotation.z = Math.PI;
+  smile.position.set(0, 0.11, -0.176);
+  head.add(smile);
+
   // Left Stabilizing Arm + Forearm + Hand (tucked smoothly into torso shoulder socket)
   const leftShoulder = new THREE.Group();
   leftShoulder.position.set(-0.265, 0.51, 0);
@@ -630,7 +658,35 @@ export function createPlayerCharacter(highQuality: boolean): PlayerCharacterRig 
   muzzleFlash.position.copy(blasterTip.position);
   rightShoulder.add(muzzleFlash);
 
-  return { root, upperBody, head, rightShoulder, leftShoulder, blasterTip, muzzleFlash };
+  // Subtle Celebratory Glow Ring & Rising Light Aura under player (hidden until victory)
+  const victoryGlowRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.45, 1.05, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xc5f542,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+  );
+  victoryGlowRing.rotation.x = -Math.PI / 2;
+  victoryGlowRing.position.set(0, 0.04, 0);
+  root.add(victoryGlowRing);
+
+  const victoryAura = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.72, 0.96, 2.2, 20, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+  );
+  victoryAura.position.set(0, 1.1, 0);
+  root.add(victoryAura);
+
+  return { root, upperBody, head, rightShoulder, leftShoulder, blasterTip, muzzleFlash, victoryGlowRing, victoryAura };
 }
 
 export function updateCharacterAnimation(
@@ -639,24 +695,55 @@ export function updateCharacterAnimation(
   elapsed: number,
   aimYaw: number,
   aimPitch: number,
-  recoilAmt: number
+  recoilAmt: number,
+  dt = 0.016,
+  celebrateElapsed = 0,
+  reducedMotion = false
 ) {
   const breathe = Math.sin(elapsed * 2.4) * 0.018;
   rig.upperBody.position.y = 1.01 + breathe;
-  rig.upperBody.rotation.y = THREE.MathUtils.clamp(aimYaw * 0.45, -0.6, 0.6);
 
   if (state === 'hit' || state === 'complete') {
-    const bounce = Math.abs(Math.sin(elapsed * 7.5)) * 0.16;
-    rig.root.position.y = 0.34 + bounce;
-    rig.rightShoulder.rotation.set(0.75, 0, -0.25);
-    rig.leftShoulder.rotation.set(0.65, 0, 0.25);
-    rig.head.rotation.set(0.12, 0, 0);
+    // Smoothly turn around to face the celebration camera with a bright smile & raised victory arms
+    rig.root.rotation.y = reducedMotion
+      ? Math.PI
+      : THREE.MathUtils.lerp(rig.root.rotation.y, Math.PI, Math.min(1, dt * 10));
+    rig.upperBody.rotation.y = Math.sin(celebrateElapsed * 6) * 0.08;
+
+    // Energetic joyful jump arcs with squash/stretch rhythm
+    const jumpCycle = Math.abs(Math.sin(celebrateElapsed * 5.8));
+    const jumpHeight = reducedMotion ? 0.06 : jumpCycle * 0.62;
+    rig.root.position.y = 0.34 + jumpHeight;
+    const stretch = reducedMotion ? 1 : 1 + (jumpCycle - 0.35) * 0.09;
+    rig.upperBody.scale.set(1 / Math.sqrt(Math.max(0.85, stretch)), stretch, 1 / Math.sqrt(Math.max(0.85, stretch)));
+
+    // Both arms open wide in a joyful V celebration pose (clear smiling face & cap!)
+    const wave = reducedMotion ? 0 : Math.sin(celebrateElapsed * 12) * 0.14;
+    rig.rightShoulder.rotation.set(1.05 + wave, -0.55, -0.55);
+    rig.leftShoulder.rotation.set(1.05 - wave, 0.55, 0.55);
+    rig.head.rotation.set(0.06, Math.sin(celebrateElapsed * 5) * 0.1, 0);
+
+    // Pulse golden-lime celebratory glow ring flat on the deck beneath the jumping player
+    const pulse = 0.65 + Math.sin(celebrateElapsed * 8) * 0.22;
+    rig.victoryGlowRing.material.opacity = pulse;
+    rig.victoryGlowRing.position.y = 0.05 - jumpHeight;
+    const ringScale = 1.05 + (reducedMotion ? 0 : Math.sin(celebrateElapsed * 6) * 0.2);
+    rig.victoryGlowRing.scale.setScalar(ringScale);
+    rig.victoryAura.material.opacity = 0.08 + Math.sin(celebrateElapsed * 7) * 0.025;
   } else if (state === 'miss') {
+    rig.root.rotation.y = reducedMotion ? 0 : THREE.MathUtils.lerp(rig.root.rotation.y, 0, Math.min(1, dt * 10));
+    rig.upperBody.scale.set(1, 1, 1);
+    rig.upperBody.rotation.y = THREE.MathUtils.clamp(aimYaw * 0.45, -0.6, 0.6);
     rig.root.position.y = 0.34;
     rig.head.rotation.set(-0.1, Math.sin(elapsed * 12) * 0.26, 0);
     rig.rightShoulder.rotation.set(-0.22, 0, 0);
     rig.leftShoulder.rotation.set(-0.12, 0, 0);
+    rig.victoryGlowRing.material.opacity = 0;
+    rig.victoryAura.material.opacity = 0;
   } else {
+    rig.root.rotation.y = reducedMotion ? 0 : THREE.MathUtils.lerp(rig.root.rotation.y, 0, Math.min(1, dt * 12));
+    rig.upperBody.scale.set(1, 1, 1);
+    rig.upperBody.rotation.y = THREE.MathUtils.clamp(aimYaw * 0.45, -0.6, 0.6);
     rig.root.position.y = 0.34;
     rig.head.rotation.set(aimPitch * 0.5, aimYaw * 0.25, 0);
     const kick = recoilAmt * 0.34;
@@ -664,6 +751,8 @@ export function updateCharacterAnimation(
     const readyPitch = (state === 'idle' ? -0.18 : aimPitch) + sway;
     rig.rightShoulder.rotation.set(readyPitch + kick, aimYaw * 0.35, 0);
     rig.leftShoulder.rotation.set(readyPitch * 0.72 + kick * 0.35, aimYaw * 0.22, 0);
+    rig.victoryGlowRing.material.opacity = 0;
+    rig.victoryAura.material.opacity = 0;
   }
 }
 

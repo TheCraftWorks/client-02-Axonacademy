@@ -21,6 +21,28 @@ interface Props {
 }
 
 type FruitType = 'orange' | 'apple' | 'banana' | 'mango';
+type DistractorFruitType = 'pineapple' | 'banana_decoy' | 'mango_decoy' | 'papaya' | 'dragonfruit';
+type DistractorPattern = 'bottom_bounce' | 'pop_middle' | 'fast_streak' | 'short_bounce';
+
+interface DistractorEntity {
+  slot: number;
+  active: boolean;
+  fruitType: DistractorFruitType;
+  pattern: DistractorPattern;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  scale: number;
+  rotation: number;
+  vRot: number;
+  age: number;
+  maxAge: number;
+  bouncesLeft: number;
+  color: string;
+  sliced: boolean;
+  slicedAge: number;
+}
 
 interface FruitEntity {
   index: number;
@@ -78,6 +100,16 @@ const FRUIT_SPECS: Array<{ type: FruitType; juice: string; bg: string; border: s
   { type: 'banana', juice: '#FACC15', bg: 'from-yellow-400/25 to-amber-300/15', border: 'border-yellow-300/60', name: 'Banana' },
   { type: 'mango', juice: '#FB923C', bg: 'from-amber-500/25 to-orange-400/15', border: 'border-amber-300/55', name: 'Mango' },
 ];
+
+const DISTRACTOR_SPECS: Array<{ type: DistractorFruitType; color: string; name: string }> = [
+  { type: 'pineapple', color: '#F59E0B', name: 'Pineapple' },
+  { type: 'banana_decoy', color: '#FACC15', name: 'Banana' },
+  { type: 'mango_decoy', color: '#FB923C', name: 'Mango' },
+  { type: 'papaya', color: '#F97316', name: 'Papaya' },
+  { type: 'dragonfruit', color: '#EC4899', name: 'Dragon Fruit' },
+];
+const DISTRACTOR_PATTERNS: DistractorPattern[] = ['bottom_bounce', 'pop_middle', 'fast_streak', 'short_bounce'];
+const MAX_DISTRACTOR_SLOTS = 2;
 
 const CELEBRATION_COLORS = [
   '#C5F542', '#F4B400', '#38BDF8', '#FB7185', '#A78BFA', '#34D399', '#F97316', '#FDE047', '#F472B6',
@@ -156,6 +188,92 @@ function FruitArt({ type, sliced }: { type: FruitType; sliced: boolean }) {
   );
 }
 
+// Distinct non-round decorative distractor fruits (zero answer mapping, zero scoring impact)
+function DistractorFruitArt({ type }: { type: DistractorFruitType }) {
+  return (
+    <div className="relative h-14 w-14 sm:h-16 sm:w-16 select-none pointer-events-none">
+      {type === 'pineapple' && (
+        <svg viewBox="0 0 80 80" className="h-full w-full drop-shadow-xl">
+          <defs>
+            <linearGradient id="dp-pine" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#FDE047" />
+              <stop offset="55%" stopColor="#F59E0B" />
+              <stop offset="100%" stopColor="#B45309" />
+            </linearGradient>
+          </defs>
+          <path d="M32 26 L26 8 L36 20 L40 4 L44 20 L54 8 L48 26 Z" fill="#16A34A" />
+          <path d="M28 24 L20 14 L34 26 Z M52 24 L60 14 L46 26 Z" fill="#22C55E" />
+          <ellipse cx="40" cy="48" rx="18" ry="24" fill="url(#dp-pine)" stroke="#92400E" strokeWidth="1.5" />
+          <path d="M26 38 L52 60 M24 49 L46 68 M34 27 L56 48 M54 38 L28 60 M56 49 L34 68 M46 27 L24 48" stroke="#92400E" strokeWidth="1.6" strokeOpacity="0.45" />
+        </svg>
+      )}
+      {type === 'banana_decoy' && (
+        <svg viewBox="0 0 80 80" className="h-full w-full drop-shadow-xl">
+          <defs>
+            <linearGradient id="dp-ban" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="65%" stopColor="#FACC15" />
+              <stop offset="100%" stopColor="#A16207" />
+            </linearGradient>
+          </defs>
+          <path d="M12 46 C22 72 60 66 70 28 C72 20 67 13 61 13 C58 26 48 52 17 42 C12 40 10 43 12 46 Z" fill="url(#dp-ban)" />
+          <path d="M18 42 C28 60 54 55 64 25" stroke="#FEF9C3" strokeWidth="3" fill="none" strokeLinecap="round" strokeOpacity="0.7" />
+          <rect x="61" y="9" width="5" height="7" rx="2" fill="#78350F" transform="rotate(18 63 12)" />
+          <circle cx="13" cy="44" r="2.5" fill="#78350F" />
+        </svg>
+      )}
+      {type === 'mango_decoy' && (
+        <svg viewBox="0 0 80 80" className="h-full w-full drop-shadow-xl">
+          <defs>
+            <linearGradient id="dp-man" x1="15%" y1="10%" x2="85%" y2="90%">
+              <stop offset="0%" stopColor="#F43F5E" />
+              <stop offset="45%" stopColor="#FB923C" />
+              <stop offset="100%" stopColor="#FDE047" />
+            </linearGradient>
+          </defs>
+          <path d="M40 14 Q44 7 49 9" stroke="#78350F" strokeWidth="3" fill="none" strokeLinecap="round" />
+          <path d="M42 15 C54 6 64 13 52 22 Z" fill="#15803D" />
+          <path d="M44 18 C22 18 14 40 24 58 C31 70 48 68 56 54 C64 40 60 22 44 18 Z" fill="url(#dp-man)" />
+          <ellipse cx="32" cy="36" rx="5" ry="10" fill="white" fillOpacity="0.28" transform="rotate(-18 32 36)" />
+        </svg>
+      )}
+      {type === 'papaya' && (
+        <svg viewBox="0 0 80 80" className="h-full w-full drop-shadow-xl">
+          <defs>
+            <linearGradient id="dp-pap" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#FB923C" />
+              <stop offset="65%" stopColor="#EA580C" />
+              <stop offset="100%" stopColor="#C2410C" />
+            </linearGradient>
+          </defs>
+          <path d="M40 10 C31 10 28 24 23 36 C17 50 22 70 40 70 C58 70 63 50 57 36 C52 24 49 10 40 10 Z" fill="#65A30D" />
+          <path d="M40 15 C34 15 31 27 27 38 C23 49 27 64 40 64 C53 64 57 49 53 38 C49 27 46 15 40 15 Z" fill="url(#dp-pap)" />
+          <ellipse cx="40" cy="46" rx="7" ry="11" fill="#451A03" fillOpacity="0.35" />
+          {[37, 40, 43].map((cx) =>
+            [39, 44, 49, 53].map((cy) => (
+              <circle key={`${cx}-${cy}`} cx={cx + ((cy % 2) * 1.2 - 0.6)} cy={cy} r="1.9" fill="#1C1917" />
+            ))
+          )}
+        </svg>
+      )}
+      {type === 'dragonfruit' && (
+        <svg viewBox="0 0 80 80" className="h-full w-full drop-shadow-xl">
+          <defs>
+            <linearGradient id="dp-drag" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#F472B6" />
+              <stop offset="55%" stopColor="#DB2777" />
+              <stop offset="100%" stopColor="#9D174D" />
+            </linearGradient>
+          </defs>
+          <path d="M40 8 L33 22 L47 22 Z M21 24 L27 36 L14 36 Z M59 24 L66 36 L53 36 Z M17 50 L27 46 L23 60 Z M63 50 L57 60 L53 46 Z" fill="#84CC16" />
+          <path d="M40 14 C25 14 21 30 21 44 C21 60 28 70 40 70 C52 70 59 60 59 44 C59 30 55 14 40 14 Z" fill="url(#dp-drag)" />
+          <ellipse cx="33" cy="36" rx="5" ry="10" fill="white" fillOpacity="0.22" transform="rotate(-14 33 36)" />
+        </svg>
+      )}
+    </div>
+  );
+}
+
 function segmentIntersectsCircle(x1: number, y1: number, x2: number, y2: number, cx: number, cy: number, r: number) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -217,7 +335,32 @@ export function FruitCutterGame({
   const arenaRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fruitDomRefs = useRef<Array<HTMLDivElement | null>>([null, null, null, null]);
+  const distractorDomRefs = useRef<Array<HTMLDivElement | null>>([null, null]);
+  const [distractorTypes, setDistractorTypes] = useState<DistractorFruitType[]>(['pineapple', 'dragonfruit']);
   const entitiesRef = useRef<FruitEntity[]>([]);
+  const distractorsRef = useRef<DistractorEntity[]>(
+    Array.from({ length: MAX_DISTRACTOR_SLOTS }, (_, slot) => ({
+      slot,
+      active: false,
+      fruitType: slot === 0 ? 'pineapple' : 'dragonfruit',
+      pattern: 'bottom_bounce',
+      x: -9999,
+      y: -9999,
+      vx: 0,
+      vy: 0,
+      scale: 1,
+      rotation: 0,
+      vRot: 0,
+      age: 0,
+      maxAge: 2.5,
+      bouncesLeft: 1,
+      color: '#F59E0B',
+      sliced: false,
+      slicedAge: 0,
+    }))
+  );
+  const distractorSpawnTimerRef = useRef<number>(1.3);
+  const lastPatternRef = useRef<DistractorPattern | null>(null);
   const particlesRef = useRef<JuiceParticle[]>([]);
   const celebParticlesRef = useRef<CelebrationParticle[]>([]);
   const slashPointsRef = useRef<SlashPoint[]>([]);
@@ -331,6 +474,111 @@ export function FruitCutterGame({
     celebParticlesRef.current = list;
   }, [reducedMotion]);
 
+  const clearDistractors = useCallback(() => {
+    distractorsRef.current.forEach((d, slot) => {
+      d.active = false;
+      d.sliced = false;
+      d.slicedAge = 0;
+      d.x = -9999;
+      d.y = -9999;
+      const node = distractorDomRefs.current[slot];
+      if (node) node.style.visibility = 'hidden';
+    });
+  }, []);
+
+  const spawnDistractor = useCallback((w: number, h: number) => {
+    const mobileMode = isMobileRef.current;
+    const maxConcurrent = mobileMode ? 1 : MAX_DISTRACTOR_SLOTS;
+    const activeCount = distractorsRef.current.filter((d) => d.active).length;
+    if (activeCount >= maxConcurrent) return;
+
+    const free = distractorsRef.current.find((d) => !d.active);
+    if (!free) return;
+
+    const spec = DISTRACTOR_SPECS[Math.floor(Math.random() * DISTRACTOR_SPECS.length)];
+    const candidatePatterns = DISTRACTOR_PATTERNS.filter((p) => p !== lastPatternRef.current);
+    const pattern = candidatePatterns[Math.floor(Math.random() * candidatePatterns.length)] || 'bottom_bounce';
+    lastPatternRef.current = pattern;
+
+    free.active = true;
+    free.fruitType = spec.type;
+    free.color = spec.color;
+    free.pattern = pattern;
+    free.age = 0;
+    free.sliced = false;
+    free.slicedAge = 0;
+    free.rotation = (Math.random() - 0.5) * 28;
+    free.vRot = (Math.random() > 0.5 ? 1 : -1) * (65 + Math.random() * 85);
+
+    const spdMul = mobileMode ? 0.8 : 1.0;
+    if (pattern === 'bottom_bounce') {
+      free.x = w * (0.18 + Math.random() * 0.64);
+      free.y = h + 44;
+      free.vx = (free.x < w / 2 ? 1 : -1) * (110 + Math.random() * 140) * spdMul;
+      free.vy = -(430 + Math.random() * 120) * spdMul;
+      free.scale = 1;
+      free.bouncesLeft = mobileMode ? 1 : (Math.random() > 0.45 ? 2 : 1);
+      free.maxAge = 4.6;
+    } else if (pattern === 'pop_middle') {
+      free.x = w * (0.24 + Math.random() * 0.52);
+      free.y = h * (0.28 + Math.random() * 0.42);
+      free.vx = (Math.random() > 0.5 ? 1 : -1) * (50 + Math.random() * 65) * spdMul;
+      free.vy = -(40 + Math.random() * 55) * spdMul;
+      free.scale = 0.05;
+      free.bouncesLeft = 0;
+      free.maxAge = 2.4;
+    } else if (pattern === 'fast_streak') {
+      const fromLeft = Math.random() > 0.5;
+      free.x = fromLeft ? -48 : w + 48;
+      free.y = h * (0.2 + Math.random() * 0.55);
+      free.vx = (fromLeft ? 1 : -1) * (mobileMode ? 330 : 470 + Math.random() * 120);
+      free.vy = -(85 + Math.random() * 90) * spdMul;
+      free.scale = 1;
+      free.bouncesLeft = 0;
+      free.maxAge = 2.8;
+    } else {
+      free.x = w * (0.15 + Math.random() * 0.7);
+      free.y = h + 40;
+      free.vx = (Math.random() > 0.5 ? 1 : -1) * (150 + Math.random() * 120) * spdMul;
+      free.vy = -(510 + Math.random() * 90) * spdMul;
+      free.scale = 1;
+      free.bouncesLeft = 0;
+      free.maxAge = 2.8;
+    }
+
+    setDistractorTypes((prev) => {
+      if (prev[free.slot] === spec.type) return prev;
+      const next = [...prev];
+      next[free.slot] = spec.type;
+      return next;
+    });
+  }, []);
+
+  const sliceDistractor = useCallback((slot: number) => {
+    const d = distractorsRef.current[slot];
+    if (!d || !d.active || d.sliced) return;
+    d.sliced = true;
+    d.slicedAge = 0;
+    gameAudio.decoyPop(soundEnabled);
+
+    // Purely decorative fruit burst (never triggers correct/wrong feedback or score!)
+    const count = reducedMotion ? 6 : 14;
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const spd = 85 + Math.random() * 170;
+      particlesRef.current.push({
+        x: d.x,
+        y: d.y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 45,
+        r: 3 + Math.random() * 5,
+        color: d.color,
+        life: 0,
+        maxLife: 0.48 + Math.random() * 0.22,
+      });
+    }
+  }, [soundEnabled, reducedMotion]);
+
   const spawnFruitsForQuestion = useCallback(() => {
     if (!currentQ) return;
     const rect = arenaRef.current?.getBoundingClientRect();
@@ -375,6 +623,8 @@ export function FruitCutterGame({
     particlesRef.current = [];
     celebParticlesRef.current = [];
     slashPointsRef.current = [];
+    clearDistractors();
+    distractorSpawnTimerRef.current = 1.0 + Math.random() * 0.9;
     answerLockRef.current = false;
     lastSlicedIdxRef.current = -1;
     setMobilePair(0);
@@ -383,7 +633,7 @@ export function FruitCutterGame({
     questionStartMsRef.current = Date.now();
     setFeedback(null);
     setTimeLeftSec(currentQ.remainingSec ?? timeLimit);
-  }, [currentQ?.questionId, reducedMotion, timeLimit]);
+  }, [currentQ?.questionId, reducedMotion, timeLimit, clearDistractors]);
 
   useEffect(() => {
     spawnFruitsForQuestion();
@@ -426,6 +676,7 @@ export function FruitCutterGame({
       });
 
       if (!mountedRef.current) return;
+      clearDistractors();
       setFeedback(res);
 
       // Update live score badge immediately without unmounting currentQ
@@ -672,6 +923,104 @@ export function FruitCutterGame({
               }
             });
 
+            // 0. Update & draw independent non-answer Distractor Fruits (purely decorative obstacles)
+            if (!feedbackRef.current && !reducedMotion) {
+              distractorSpawnTimerRef.current -= dt;
+              if (distractorSpawnTimerRef.current <= 0) {
+                spawnDistractor(w, h);
+                const mobileModeNow = isMobileRef.current;
+                const activeNow = distractorsRef.current.filter((d) => d.active).length;
+                if (!mobileModeNow && activeNow === 1 && Math.random() < 0.34) {
+                  distractorSpawnTimerRef.current = 0.65 + Math.random() * 0.55;
+                } else {
+                  distractorSpawnTimerRef.current = mobileModeNow
+                    ? 2.2 + Math.random() * 1.9
+                    : 1.5 + Math.random() * 1.7;
+                }
+              }
+
+              distractorsRef.current.forEach((d) => {
+                const node = distractorDomRefs.current[d.slot];
+                if (!d.active) {
+                  if (node) node.style.visibility = 'hidden';
+                  return;
+                }
+                if (d.sliced) {
+                  d.slicedAge += dt;
+                  d.y += 140 * dt;
+                  d.rotation += 220 * dt;
+                  const fade = Math.max(0, 1 - d.slicedAge / 0.32);
+                  if (d.slicedAge >= 0.32) {
+                    d.active = false;
+                    d.x = -9999;
+                    d.y = -9999;
+                    if (node) node.style.visibility = 'hidden';
+                  } else if (node) {
+                    node.style.visibility = 'visible';
+                    node.style.opacity = fade.toFixed(2);
+                    node.style.transform = `translate3d(${d.x}px, ${d.y}px, 0) translate(-50%, -50%) rotate(${d.rotation.toFixed(1)}deg) scale(${(d.scale * (0.65 + fade * 0.45)).toFixed(2)})`;
+                  }
+                  return;
+                }
+
+                d.age += dt;
+                if (d.pattern === 'bottom_bounce') {
+                  d.x += d.vx * dt;
+                  d.y += d.vy * dt;
+                  d.vy += 430 * dt;
+                  if (d.x < 34) { d.x = 34; d.vx = Math.abs(d.vx); }
+                  if (d.x > w - 34) { d.x = w - 34; d.vx = -Math.abs(d.vx); }
+                  if (d.y < 38) { d.y = 38; d.vy = Math.abs(d.vy) * 0.72; }
+                  if (d.y > h - 22 && d.vy > 0 && d.bouncesLeft > 0) {
+                    d.y = h - 22;
+                    d.vy = -(360 + Math.random() * 110);
+                    d.bouncesLeft -= 1;
+                  }
+                } else if (d.pattern === 'pop_middle') {
+                  const pIn = Math.min(1, d.age / 0.25);
+                  if (d.age < 1.55) {
+                    d.scale = pIn < 1 ? 0.1 + pIn * 0.98 : 1.0 + Math.sin(d.age * 9) * 0.06;
+                    d.x += d.vx * 0.45 * dt;
+                    d.y += Math.sin(d.age * 6) * 28 * dt;
+                  } else {
+                    d.scale = Math.max(0.2, 1 - (d.age - 1.55) * 0.95);
+                    d.x += d.vx * 4.5 * dt;
+                    d.y += d.vy * 4.2 * dt;
+                  }
+                } else if (d.pattern === 'fast_streak') {
+                  d.x += d.vx * dt;
+                  d.y += d.vy * dt;
+                  d.vy += 170 * dt;
+                } else {
+                  d.x += d.vx * dt;
+                  d.y += d.vy * dt;
+                  d.vy += 520 * dt;
+                  if (d.y < 42 && d.vy < 0) d.vy = Math.abs(d.vy) * 0.85;
+                }
+                d.rotation += d.vRot * dt;
+
+                const outOfBounds = d.age >= d.maxAge || d.x < -120 || d.x > w + 120 || d.y > h + 120 || d.y < -120;
+                if (outOfBounds) {
+                  d.active = false;
+                  d.x = -9999;
+                  d.y = -9999;
+                  if (node) node.style.visibility = 'hidden';
+                } else if (node) {
+                  node.style.visibility = 'visible';
+                  node.style.opacity = '0.96';
+                  node.style.transform = `translate3d(${d.x}px, ${d.y}px, 0) translate(-50%, -50%) rotate(${d.rotation.toFixed(1)}deg) scale(${d.scale.toFixed(2)})`;
+                }
+              });
+            } else {
+              distractorsRef.current.forEach((d) => {
+                const node = distractorDomRefs.current[d.slot];
+                if (node) node.style.visibility = 'hidden';
+                d.active = false;
+                d.x = -9999;
+                d.y = -9999;
+              });
+            }
+
             // 1. Render juice burst droplets
             particlesRef.current = particlesRef.current.filter((p) => {
               p.life += dt;
@@ -759,7 +1108,7 @@ export function FruitCutterGame({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [reducedMotion]);
+  }, [reducedMotion, spawnDistractor]);
 
   const getArenaCoords = (clientX: number, clientY: number) => {
     const rect = arenaRef.current?.getBoundingClientRect();
@@ -784,6 +1133,16 @@ export function FruitCutterGame({
     const prev = prevPtrRef.current || pt;
     prevPtrRef.current = pt;
 
+    // 1. Independent decorative distractor check: pops harmlessly, NEVER submits an answer or changes score!
+    const decoyRadius = isMobileRef.current ? 40 : 46;
+    for (const d of distractorsRef.current) {
+      if (!d.active || d.sliced || d.x < -1000) continue;
+      if (segmentIntersectsCircle(prev.x, prev.y, pt.x, pt.y, d.x, d.y, decoyRadius)) {
+        sliceDistractor(d.slot);
+      }
+    }
+
+    // 2. Actual answer-fruit check (strictly mapped to A/B/C/D options)
     const hitRadius = isMobileRef.current ? 66 : 72;
     for (const ent of entitiesRef.current) {
       if (ent.sliced || ent.x < -1000) continue; // ignore sliced & inactive fruits
@@ -1020,6 +1379,21 @@ export function FruitCutterGame({
         }}
       >
         <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full z-20" />
+
+        {/* Independent Decorative Non-Round Distractor Fruits (NO option ID, NO answer value, NO scoring) */}
+        {Array.from({ length: MAX_DISTRACTOR_SLOTS }, (_, slot) => (
+          <div
+            key={`distractor-slot-${slot}`}
+            ref={(el) => { distractorDomRefs.current[slot] = el; }}
+            data-distractor-slot={slot}
+            data-fruit-kind="distractor"
+            data-distractor-type={distractorTypes[slot] || 'pineapple'}
+            className="pointer-events-none absolute top-0 left-0 z-[15] flex items-center justify-center will-change-transform"
+            style={{ visibility: 'hidden', transform: 'translate3d(-9999px, -9999px, 0)' }}
+          >
+            <DistractorFruitArt type={distractorTypes[slot] || 'pineapple'} />
+          </div>
+        ))}
 
         {currentQ.options.map((opt, idx) => {
           const spec = FRUIT_SPECS[idx % FRUIT_SPECS.length];

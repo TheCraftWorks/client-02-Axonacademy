@@ -85,6 +85,7 @@ export function ScopedShootingGame({
   const [missCount, setMissCount] = useState<number>(0);
   const [missBanner, setMissBanner] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<AnswerSubmitResult | null>(null);
+  const [celebrating, setCelebrating] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [finalizing, setFinalizing] = useState<boolean>(false);
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
@@ -111,6 +112,10 @@ export function ScopedShootingGame({
   const reducedMotionRef = useRef<boolean>(reducedMotion);
   const sensitivityRef = useRef<number>(sensitivity);
   const invertYRef = useRef<boolean>(invertY);
+  const highQualityRef = useRef<boolean>(highQuality);
+  const celebratingRef = useRef<boolean>(celebrating);
+  const celebrateStartMsRef = useRef<number>(0);
+  const celebrateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aspectRef = useRef<number>(1.6);
   stageRef.current = stage;
   scopeModeRef.current = scopeMode;
@@ -119,11 +124,14 @@ export function ScopedShootingGame({
   reducedMotionRef.current = reducedMotion;
   sensitivityRef.current = sensitivity;
   invertYRef.current = invertY;
+  highQualityRef.current = highQuality;
+  celebratingRef.current = celebrating;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (celebrateTimerRef.current) clearTimeout(celebrateTimerRef.current);
     };
   }, []);
 
@@ -176,6 +184,12 @@ export function ScopedShootingGame({
     autoScopeSuppressedBoardRef.current = null;
     scopeBlendRef.current = 0;
     pendingNextSessionRef.current = null;
+    if (celebrateTimerRef.current) {
+      clearTimeout(celebrateTimerRef.current);
+      celebrateTimerRef.current = null;
+    }
+    setCelebrating(false);
+    celebratingRef.current = false;
     setFeedback(null);
     setFinalizeError(null);
     setHoveredBoard(null);
@@ -257,6 +271,12 @@ export function ScopedShootingGame({
       }));
       setFeedback(res);
 
+      // Immediately exit & smoothly clear scope overlay after answer validation
+      manualScopeRef.current = false;
+      autoScopeActiveRef.current = false;
+      autoScopeSuppressedBoardRef.current = null;
+      setScopeMode('off');
+
       // Update 3D boards & character animation on result camera
       boardsRef.current.forEach((b) => {
         if (b.optionId === res.correctOptionId) b.updateState('correct');
@@ -268,10 +288,34 @@ export function ScopedShootingGame({
       });
 
       if (res.isCorrect) {
+        // Controlled Victory Celebration Sequence:
+        // Scope exits -> Camera swings to joyful player -> Highlight glow -> Happy jump -> 3D confetti burst -> Auto-advance!
         animStateRef.current = 'hit';
+        celebrateStartMsRef.current = performance.now();
+        setCelebrating(true);
+        celebratingRef.current = true;
         gameAudio.targetHit(soundEnabledRef.current, true);
-        gameAudio.correctChime(soundEnabledRef.current, 2);
+        gameAudio.correctCelebration(soundEnabledRef.current, 2);
+        spawnCharacterConfetti(highQualityRef.current ? 74 : 34);
+
+        const celebrateDurationMs = reducedMotionRef.current ? 1100 : 2500;
+        if (celebrateTimerRef.current) clearTimeout(celebrateTimerRef.current);
+        celebrateTimerRef.current = setTimeout(async () => {
+          if (!mountedRef.current) return;
+          setCelebrating(false);
+          celebratingRef.current = false;
+          if (res.isLastQuestion || !res.session.currentQuestion) {
+            await finalizeSessionNow();
+          } else {
+            const nextSess = pendingNextSessionRef.current || res.session;
+            pendingNextSessionRef.current = null;
+            setSession(nextSess);
+          }
+        }, celebrateDurationMs);
       } else {
+        // Wrong answer: ZERO victory jump, ZERO glow, ZERO confetti!
+        setCelebrating(false);
+        celebratingRef.current = false;
         animStateRef.current = 'miss';
         gameAudio.wrongBuzz(soundEnabledRef.current);
       }
@@ -432,33 +476,41 @@ export function ScopedShootingGame({
       );
 
       // Smooth zero-parallax optical zoom: slides strictly along lookDir so the crosshair NEVER drifts off the board edge!
+      const isVictoryView = stageRef.current === 'result_cam' && celebratingRef.current;
       const wantScope = stageRef.current === 'aiming'
         ? (manualScopeRef.current || autoScopeActiveRef.current)
-        : (stageRef.current === 'result_cam' && manualScopeRef.current);
-      const blendSpeed = wantScope ? 7.5 : 5.0;
+        : false;
+      const blendSpeed = wantScope ? 7.5 : (stageRef.current === 'result_cam' ? 12.0 : 5.0);
       if (reducedMotionRef.current) {
         scopeBlendRef.current = wantScope ? 1 : 0;
       } else {
         scopeBlendRef.current = THREE.MathUtils.lerp(scopeBlendRef.current, wantScope ? 1 : 0, Math.min(1, dt * blendSpeed));
       }
 
-      const targetFov = THREE.MathUtils.lerp(
-        framing.baseFov,
-        Math.max(18, framing.baseFov / scopeZoomRef.current),
-        scopeBlendRef.current
-      );
-      camFovRef.current = targetFov;
+      const targetFov = isVictoryView
+        ? (aspectRef.current < 0.96 ? 56 : 48)
+        : THREE.MathUtils.lerp(
+            framing.baseFov,
+            Math.max(18, framing.baseFov / scopeZoomRef.current),
+            scopeBlendRef.current
+          );
+      camFovRef.current = THREE.MathUtils.lerp(camFovRef.current, targetFov, reducedMotionRef.current ? 1 : Math.min(1, dt * 8));
 
       const origin = framing.basePos.clone();
-      const desiredCam = origin.clone().addScaledVector(lookDir, framing.zoomSlide * scopeBlendRef.current);
-      if (stageRef.current === 'result_cam' && resultTargetVecRef.current) {
-        desiredCam.lerp(new THREE.Vector3(0.4, 2.5, 2.8), 0.35);
+      let desiredCam = origin.clone().addScaledVector(lookDir, framing.zoomSlide * scopeBlendRef.current);
+      let desiredLook = origin.clone().addScaledVector(lookDir, 42);
+      if (isVictoryView) {
+        // Celebration Camera: clean headroom so banner sits above cap even at peak jump height!
+        const celebZ = aspectRef.current < 0.96 ? 5.65 : (aspectRef.current < 1.25 ? 4.85 : 4.35);
+        desiredCam = new THREE.Vector3(-0.35, aspectRef.current < 0.96 ? 2.1 : 1.96, celebZ);
+        desiredLook = new THREE.Vector3(-0.55, 1.88, 0);
+      } else if (stageRef.current === 'result_cam' && resultTargetVecRef.current) {
+        desiredCam.lerp(new THREE.Vector3(0.4, 2.5, 3.6), 0.28);
       }
-      const desiredLook = origin.clone().addScaledVector(lookDir, 42);
 
-      camPosRef.current.lerp(desiredCam, reducedMotionRef.current ? 1 : Math.min(1, dt * 12));
-      lookPosRef.current.lerp(desiredLook, reducedMotionRef.current ? 1 : Math.min(1, dt * 20));
-      rig.root.visible = scopeBlendRef.current < 0.38;
+      camPosRef.current.lerp(desiredCam, reducedMotionRef.current ? 1 : Math.min(1, dt * (isVictoryView ? 7.5 : 12)));
+      lookPosRef.current.lerp(desiredLook, reducedMotionRef.current ? 1 : Math.min(1, dt * (isVictoryView ? 9.5 : 20)));
+      rig.root.visible = isVictoryView || scopeBlendRef.current < 0.38;
 
       camera.fov = camFovRef.current;
       camera.updateProjectionMatrix();
@@ -467,8 +519,19 @@ export function ScopedShootingGame({
       camera.lookAt(lookPosRef.current);
 
       // Update Articulated 3D Human Character & Drifting Outdoor Clouds
+      const celebrateElapsed = isVictoryView ? Math.max(0, (nowMs - celebrateStartMsRef.current) / 1000) : 0;
       updateOutdoorClouds(env.clouds, totalElapsed);
-      updateCharacterAnimation(rig, animStateRef.current, totalElapsed, aimYawRef.current, aimPitchRef.current, recoilRef.current);
+      updateCharacterAnimation(
+        rig,
+        animStateRef.current,
+        totalElapsed,
+        aimYawRef.current,
+        aimPitchRef.current,
+        recoilRef.current,
+        dt,
+        celebrateElapsed,
+        reducedMotionRef.current
+      );
 
       // True 3D Raycasting along center crosshair (NO auto-aim, NO auto-fire!)
       if (stageRef.current === 'aiming' && !answerLockRef.current) {
@@ -534,7 +597,7 @@ export function ScopedShootingGame({
         return true;
       });
 
-      // Advance 3D Impact Particles
+      // Advance 3D Impact Particles & Tumbling Victory Confetti
       particlesRef.current = particlesRef.current.filter((pt) => {
         pt.life += dt;
         if (pt.life >= pt.maxLife) {
@@ -543,9 +606,17 @@ export function ScopedShootingGame({
           (pt.mesh.material as THREE.Material).dispose();
           return false;
         }
-        pt.vel.y -= 14 * dt;
+        pt.vel.y -= (pt.gravity ?? 14) * dt;
         pt.mesh.position.addScaledVector(pt.vel, dt);
-        (pt.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - pt.life / pt.maxLife;
+        if (pt.swayPhase !== undefined) {
+          pt.mesh.position.x += Math.sin(pt.life * 4.2 + pt.swayPhase) * 0.65 * dt;
+        }
+        if (pt.rotVel) {
+          pt.mesh.rotation.x += pt.rotVel.x * dt;
+          pt.mesh.rotation.y += pt.rotVel.y * dt;
+          pt.mesh.rotation.z += pt.rotVel.z * dt;
+        }
+        (pt.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - Math.pow(pt.life / pt.maxLife, 1.8));
         return true;
       });
 
@@ -574,6 +645,10 @@ export function ScopedShootingGame({
         }
       });
       projectilesRef.current = [];
+      particlesRef.current.forEach((pt) => {
+        pt.mesh.geometry.dispose();
+        (pt.mesh.material as THREE.Material).dispose();
+      });
       particlesRef.current = [];
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -599,6 +674,51 @@ export function ScopedShootingGame({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, []);
+
+  const spawnCharacterConfetti = (count = 72) => {
+    const scene = sceneRef.current;
+    const rig = rigRef.current;
+    if (!scene || !rig) return;
+    const center = new THREE.Vector3(rig.root.position.x, 1.65, rig.root.position.z);
+    const palette = [0xc5f542, 0xfacc15, 0x38bdf8, 0xfb7185, 0xa855f7, 0xf97316, 0x34d399, 0xf472b6];
+    for (let i = 0; i < count; i++) {
+      const isPaper = i % 3 === 0;
+      const geo = new THREE.PlaneGeometry(isPaper ? 0.24 : 0.16, isPaper ? 0.12 : 0.09);
+      const mat = new THREE.MeshBasicMaterial({
+        color: palette[i % palette.length],
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 1,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+      const radialSpeed = 1.6 + Math.random() * 2.8;
+      mesh.position.set(
+        center.x + (Math.random() - 0.5) * 0.55,
+        center.y + (Math.random() - 0.35) * 0.65,
+        center.z + (Math.random() - 0.5) * 0.55
+      );
+      mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      scene.add(mesh);
+      particlesRef.current.push({
+        mesh,
+        vel: new THREE.Vector3(
+          Math.cos(angle) * radialSpeed,
+          3.2 + Math.random() * 3.8,
+          Math.sin(angle) * radialSpeed * 0.85
+        ),
+        rotVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 9,
+          (Math.random() - 0.5) * 11,
+          (Math.random() - 0.5) * 8
+        ),
+        gravity: 4.8 + Math.random() * 2.1,
+        swayPhase: Math.random() * Math.PI * 2,
+        life: 0,
+        maxLife: 1.9 + Math.random() * 0.9,
+      });
+    }
+  };
 
   const spawnBurst = (pos: THREE.Vector3, _colorHex: number, count = 18, colorful = false) => {
     const scene = sceneRef.current;
@@ -1065,7 +1185,7 @@ export function ScopedShootingGame({
                 </span>
               </div>
 
-              {!isScopeActive && (
+              {!isScopeActive && stage === 'aiming' && (
                 <div className="absolute flex items-center justify-center">
                   <div className="relative h-10 w-10 flex items-center justify-center">
                     <span className={`absolute h-6 w-px ${hoveredBoard ? 'bg-[#C5F542]' : 'bg-white/85'}`} />
@@ -1180,28 +1300,67 @@ export function ScopedShootingGame({
             )}
 
             {/* Result Camera Overlay Feedback */}
-            {stage === 'result_cam' && feedback && (
+            {stage === 'result_cam' && feedback && feedback.isCorrect && (
+              <>
+                <div
+                  id="shooting-victory-banner"
+                  className="pointer-events-none absolute inset-x-3 top-2 sm:top-2.5 z-30 flex justify-center"
+                >
+                  <div className="rounded-2xl border-2 border-[#C5F542] bg-gradient-to-r from-emerald-600/95 via-teal-600/95 to-emerald-600/95 px-4 py-1.5 sm:px-5 sm:py-2 shadow-2xl flex items-center gap-2.5 text-white">
+                    <div className="grid h-9 w-9 place-items-center rounded-full bg-[#C5F542] text-[#0B1437] shrink-0">
+                      <CheckCircle2 className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="font-display font-black text-base sm:text-lg tracking-wide text-[#FDE047]">
+                        CORRECT ANSWER! (+{feedback.pointsAwarded} Point)
+                      </div>
+                      <div className="text-[11px] sm:text-xs font-semibold text-white/95">
+                        {feedback.isLastQuestion
+                          ? 'Finishing celebration & checking final score...'
+                          : 'Awesome shot! Next question starts shortly...'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {(!celebrating || finalizeError) && (
+                  <div className="absolute inset-x-4 bottom-3 z-30 flex justify-center">
+                    <div className="max-w-xl w-full rounded-2xl border border-emerald-400 bg-emerald-950/92 px-4 py-3 shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 text-emerald-50">
+                      <p className="text-xs leading-relaxed line-clamp-2">
+                        {finalizeError || feedback.explanation || 'Great accuracy!'}
+                      </p>
+                      <button
+                        id="btn-continue-next"
+                        type="button"
+                        disabled={finalizing}
+                        onClick={handleContinueNext}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F4B400] hover:brightness-105 text-[#0B1437] px-4 py-2 text-xs font-black shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        {finalizing
+                          ? 'Saving...'
+                          : finalizeError
+                            ? 'Retry Results'
+                            : feedback.isLastQuestion
+                              ? 'View Final Score'
+                              : 'Continue'}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {stage === 'result_cam' && feedback && !feedback.isCorrect && (
               <div className="absolute inset-x-4 bottom-4 z-30 flex justify-center">
-                <div className={`max-w-2xl w-full rounded-2xl border p-4 sm:p-5 shadow-2xl backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                  feedback.isCorrect
-                    ? 'bg-emerald-950/92 border-emerald-400 text-emerald-50'
-                    : 'bg-rose-950/92 border-rose-400 text-rose-50'
-                }`}>
-                <div className="flex items-start gap-3">
-                    {feedback.isCorrect ? (
-                      <div className="grid h-10 w-10 place-items-center rounded-full bg-[#C5F542] text-[#0B1437] shrink-0">
-                        <CheckCircle2 className="h-6 w-6" />
-                      </div>
-                    ) : (
-                      <div className="grid h-10 w-10 place-items-center rounded-full bg-white text-rose-600 shrink-0">
-                        <ThumbsDown className="h-5 w-5" />
-                      </div>
-                    )}
+                <div className="max-w-2xl w-full rounded-2xl border border-rose-400 bg-rose-950/92 p-4 sm:p-5 shadow-2xl backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-rose-50">
+                  <div className="flex items-start gap-3">
+                    <div className="grid h-10 w-10 place-items-center rounded-full bg-white text-rose-600 shrink-0">
+                      <ThumbsDown className="h-5 w-5" />
+                    </div>
                     <div className="space-y-1">
                       <div className="font-display font-extrabold text-sm sm:text-base">
-                        {feedback.isCorrect
-                          ? 'CORRECT ANSWER! (+1 Point)'
-                          : `WRONG ANSWER! — Correct Board: ${feedback.correctLabel}`}
+                        WRONG ANSWER! — Correct Board: {feedback.correctLabel}
                       </div>
                       {feedback.explanation && (
                         <p className="text-xs opacity-90 leading-relaxed">{feedback.explanation}</p>

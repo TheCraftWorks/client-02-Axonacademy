@@ -99,6 +99,10 @@ export const gameAudio = {
     if (!enabled) return;
     playTone(540, 140, 0.14, 'triangle', 0.16);
   },
+  decoyPop(enabled: boolean) {
+    if (!enabled) return;
+    playTone(340, 210, 0.09, 'sine', 0.085);
+  },
   correctChime(enabled: boolean, combo = 1) {
     if (!enabled) return;
     const boost = Math.min(combo - 1, 5) * 40;
